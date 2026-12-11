@@ -92,8 +92,23 @@ jobs:
             test -d "$mnt/Inkwell.app" || { echo "Inkwell.app missing in $dmg"; exit 1; }
             # "Uninstalling" on macOS = removing the app; make sure a copy can be added and removed.
             cp -R "$mnt/Inkwell.app" "$RUNNER_TEMP/Inkwell.app"
-            rm -rf "$RUNNER_TEMP/Inkwell.app"
             hdiutil detach "$mnt"
+            # The signature must be valid, or Apple silicon reports the app as "damaged".
+            codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Inkwell.app"
+            codesign -dv "$RUNNER_TEMP/Inkwell.app" 2>&1 | grep -E 'Signature=adhoc|Authority='
+            # Launch the build for this runner's CPU and make sure it stays up.
+            bin="$RUNNER_TEMP/Inkwell.app/Contents/MacOS/Inkwell"
+            if lipo -archs "$bin" | grep -qw "$(uname -m)"; then
+              data=$(mktemp -d)
+              INKWELL_USER_DATA="$data" "$bin" > "$RUNNER_TEMP/launch.log" 2>&1 &
+              pid=$!
+              sleep 20
+              if ! kill -0 $pid 2>/dev/null; then echo "Inkwell quit on launch:"; cat "$RUNNER_TEMP/launch.log"; exit 1; fi
+              test -f "$data/inkwell.db" || { echo "Inkwell started but made no database"; cat "$RUNNER_TEMP/launch.log"; exit 1; }
+              kill $pid; wait $pid 2>/dev/null || true
+              echo "Launched OK on $(uname -m)"
+            fi
+            rm -rf "$RUNNER_TEMP/Inkwell.app"
           done
 
       - uses: actions/upload-artifact@v4

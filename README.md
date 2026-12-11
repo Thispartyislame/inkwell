@@ -184,9 +184,16 @@ Building the Windows installer on Linux or macOS also works if Wine is installed
 lets you choose the install folder, adds Start menu and desktop shortcuts, and never deletes
 your data when uninstalling. The version number shows in Settings → About.
 
-The installers are not code-signed, so Windows SmartScreen and macOS Gatekeeper will warn the
-first time. On Windows choose **More info → Run anyway**; on macOS right-click the app and
-choose **Open**. Signing needs paid certificates and is not set up.
+The installers are not signed with paid certificates, so Windows and macOS warn the first time.
+
+- **Windows:** choose **More info → Run anyway**.
+- **macOS:** download the disk image for your Mac: **arm64** for Apple silicon (M1 and later,
+  "Chip: Apple M…" in  → About This Mac), **x64** for Intel. Open it and drag Inkwell to
+  Applications. Open Inkwell once; macOS says it can't check it, so click **Done**. Then go to
+  **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Inkwell,
+  and confirm. After that it opens normally. The Mac app is ad-hoc signed (free, no Apple
+  account), which Apple silicon needs; notarizing it would remove the warning but needs a paid
+  Apple Developer account.
 
 ## Where your data lives
 

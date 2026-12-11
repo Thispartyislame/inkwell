@@ -499,3 +499,8 @@ Choices not dictated by `docs/BUILD_PROMPT.md`. Newest at the bottom.
     unrelated product, and its "Save as product" offered to overwrite that product. Migration
     013 rebuilds `products` with `INTEGER PRIMARY KEY AUTOINCREMENT` (same columns, rows and
     index; the item lines' `REFERENCES products(id) ON DELETE SET NULL` still applies).
+
+117. **The Mac app is ad-hoc signed** (`identity: '-'`, hardened runtime off). Apple silicon won't
+    run a downloaded app with no signature at all (it reports it as "damaged"); an ad-hoc signature
+    is free and needs no account. It isn't notarized, so the first open still goes through
+    Privacy & Security → Open Anyway. CI verifies the signature and launches the app on the runner.

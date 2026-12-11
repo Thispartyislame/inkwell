@@ -37,8 +37,12 @@ mac:
     - target: dmg
       arch: [x64, arm64]
   category: public.app-category.business
-  # Unsigned: Gatekeeper needs right-click → Open the first time. See README.
-  identity: null
+  # Ad-hoc signed ("-"): free, no Apple account. Apple silicon refuses to run apps with no
+  # signature at all ("damaged"); ad-hoc fixes that. Not notarized, so the first open still needs
+  # System Settings → Privacy & Security → Open Anyway. See README.
+  identity: '-'
+  # Hardened runtime is for notarized builds; with an ad-hoc signature it breaks library loading.
+  hardenedRuntime: false
 
 linux:
   target: AppImage
