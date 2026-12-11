@@ -272,6 +272,15 @@ export function priceQuoteDoc(q: PricedDoc, base: PricingBase, customer: Pick<Qu
   return priceQuote(toPricingInput(q, amountPaid), pricingContext(base, q, customer, today))
 }
 
+/**
+ * Pricing problems that must be fixed before a quote goes out (no matrix for a method, or more
+ * colors/stitches than a "not allowed" matrix takes). Returns the message to show, or null.
+ */
+export function sendBlocker(b: Pick<QuoteBreakdown, 'warnings'>): string | null {
+  const msgs = [...new Set(b.warnings.filter((w) => w.severity === 'warn' && (w.code === 'no_matrix' || w.code === 'above_matrix_max')).map((w) => w.message))]
+  return msgs.length ? `Fix the pricing first: ${msgs.join(' ')}` : null
+}
+
 export const newUid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`).slice(0, 36)
 
 export function newImprint(over: Partial<QuoteImprint> = {}): QuoteImprint {

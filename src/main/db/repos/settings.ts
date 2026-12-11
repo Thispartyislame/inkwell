@@ -24,7 +24,9 @@ export function saveSettings(db: Database.Database, input: SettingsInput): Setti
         fields[`${kind}_next_number`] = `Must be higher than ${last}, the last number already used`
     }
     if (Object.keys(fields).length) throw new UserError(Object.values(fields)[0], fields)
-    update(db, 'settings', 1, toRow(s, SPEC))
+    // The logo is changed only by setLogoPath; a form loaded before a logo change must not
+    // write the old path back.
+    update(db, 'settings', 1, toRow({ ...s, logo_path: cur.logo_path }, SPEC))
     return getSettings(db)
   })()
 }

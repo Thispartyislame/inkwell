@@ -82,7 +82,7 @@ test('deposit on the approved quote, then convert', async () => {
 
   await win.getByRole('button', { name: 'Convert to invoice' }).click()
   await expect(win.getByRole('heading', { name: /INV-1001/ })).toBeVisible()
-  await expect(win.getByRole('heading', { name: 'INV-1001 Partially paid' })).toBeVisible()
+  await expect(win.getByRole('heading', { name: 'INV-1001 Draft' })).toBeVisible()
   await expect(win.getByText(/Priced exactly as approved on quote Q-1001/)).toBeVisible()
   await expect(win.getByText('Balance due').first()).toBeVisible()
   await expect(win.getByText('$120.42').first()).toBeVisible()
@@ -99,6 +99,8 @@ test('email without SMTP saves the PDF and copies the message', async () => {
   await expect.poll(pdfs, { timeout: 20000 }).toContain('INV-1001_Riverside_Brewing.pdf')
   const clip = await app.evaluate(({ clipboard }) => clipboard.readText())
   expect(clip).toContain('Subject: Invoice INV-1001 from E2E Print Shop')
+  // sending (here: saved for email, marked sent) issues it: the deposit now shows as a part payment
+  await expect(win.getByRole('heading', { name: 'INV-1001 Partially paid' })).toBeVisible()
 })
 
 test('pay in full, receipt, void a payment', async () => {

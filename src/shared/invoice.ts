@@ -114,11 +114,15 @@ export function invoiceDisplayStatus(i: Pick<InvoiceRecord, 'status' | 'due_on' 
   return i.status
 }
 
-/** Status from money received, for any invoice that isn't void. */
+/**
+ * Status from money received, for any invoice that isn't void. An unsent invoice stays a draft
+ * whatever has been paid on it (deposits come before the invoice goes out), so it never counts as
+ * issued: not in balances, unpaid/overdue lists or sales. A sent invoice with nothing to pay is paid.
+ */
 export function statusFromPayments(total: Cents, paid: Cents, wasSent: boolean): InvoiceStatus {
-  if (paid > 0 && paid >= total) return 'paid'
-  if (paid > 0) return 'partially_paid'
-  return wasSent ? 'sent' : 'draft'
+  if (!wasSent) return 'draft'
+  if (paid >= total) return 'paid'
+  return paid > 0 ? 'partially_paid' : 'sent'
 }
 
 const TERM_DAYS: Record<string, number> = { due_on_receipt: 0, net_7: 7, net_15: 15, net_30: 30, net_45: 45, net_60: 60 }

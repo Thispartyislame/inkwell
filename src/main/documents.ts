@@ -11,7 +11,7 @@ import type { QuoteBreakdown } from '@shared/pricing/types'
 import type { Attachment } from '@shared/schemas'
 import { customerSummary } from './db/repos/docstore'
 import { getInvoiceDetail, loadInvoice } from './db/repos/invoices'
-import { getPayment, paidOn } from './db/repos/payments'
+import { getPayment, paidAsOf } from './db/repos/payments'
 import { getQuoteDetail, loadQuote } from './db/repos/quotes'
 import { getSettings } from './db/repos/settings'
 import { renderPdf } from './pdf/render'
@@ -76,10 +76,10 @@ export function buildDocument(db: Database.Database, kind: DocumentKind, id: num
   let applied: Parameters<typeof receiptDocument>[0]['applied']
   if (p.invoice_id) {
     const inv = loadInvoice(db, p.invoice_id)
-    applied = { kind: 'invoice', number: inv.number, job_name: inv.job_name, total_cents: inv.total_cents, paid_cents: inv.paid_cents }
+    applied = { kind: 'invoice', number: inv.number, job_name: inv.job_name, total_cents: inv.total_cents, paid_cents: paidAsOf(db, p) }
   } else {
     const q = loadQuote(db, p.quote_id!)
-    applied = { kind: 'quote', number: q.number, job_name: q.job_name, total_cents: q.total_cents, paid_cents: paidOn(db, { quote_id: q.id }) }
+    applied = { kind: 'quote', number: q.number, job_name: q.job_name, total_cents: q.total_cents, paid_cents: paidAsOf(db, p) }
   }
   return {
     doc: receiptDocument({ payment: p, customer, settings: s, logo_url, applied }),

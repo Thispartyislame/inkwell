@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { todayIso } from '@shared/dates'
 import { formatMoney } from '@shared/money'
-import { effectiveStatus, type QuoteDetail } from '@shared/quote'
+import { effectiveStatus, sendBlocker, type QuoteDetail } from '@shared/quote'
 import { useToast } from '../../components/toast'
 import { Button, Card, cx, Dialog, EmptyState, Field, Input, Loading, Notice, Select, Textarea, TextField } from '../../components/ui'
 import { api, errorMessage } from '../../lib/api'
@@ -85,10 +85,16 @@ function Builder({ initial, onReload }: { initial: QuoteDetail; onReload: (d: Qu
   const status = effectiveStatus(q, todayIso())
   const customerName = detail.customer && edit.customer_id === detail.customer.id ? detail.customer.display_name : edit.customer_id ? '…' : ''
 
+  /** Save pending edits first; stop (with the reason) rather than act on an older saved version. */
+  const saved = async (): Promise<boolean> => {
+    if (!editable || (await flush())) return true
+    toast.error('Fix the unsaved changes first (see the save status next to the total).')
+    return false
+  }
   const act = async (name: string, fn: () => Promise<QuoteDetail | void>, success?: string) => {
     setBusy(name)
     try {
-      await flush()
+      if (!(await saved())) return
       const d = await fn()
       if (success) toast.success(success)
       if (d) onReload(d)
@@ -102,7 +108,7 @@ function Builder({ initial, onReload }: { initial: QuoteDetail; onReload: (d: Qu
   const goTo = async (name: string, fn: () => Promise<{ id: number; number: string }>, msg: (n: string) => string, base = '/quotes') => {
     setBusy(name)
     try {
-      await flush()
+      if (!(await saved())) return
       const n = await fn()
       toast.success(msg(n.number))
       await invalidate('quotes', 'invoices', 'customers', 'customer')
@@ -112,6 +118,13 @@ function Builder({ initial, onReload }: { initial: QuoteDetail; onReload: (d: Qu
     } finally {
       setBusy('')
     }
+  }
+
+  // Drafts with blocking pricing warnings can't go out (the main process checks this too).
+  const blocked = (): boolean => {
+    const msg = q.status === 'draft' ? sendBlocker(breakdown) : null
+    if (msg) toast.error(msg)
+    return !!msg
   }
 
   const quoteWarnings = breakdown.warnings.filter((w) => !w.line_uid && w.code !== 'exempt_cert_expired')
@@ -144,16 +157,16 @@ function Builder({ initial, onReload }: { initial: QuoteDetail; onReload: (d: Qu
           <Button icon={<FileText className="size-4" />} busy={busy === 'open'} onClick={() => act('open', async () => void (await api.documents.openPdf('quote', q.id)))}>
             Open PDF
           </Button>
-          <Button icon={<Mail className="size-4" />} onClick={async () => (await flush(), setEmailing(true))}>
+          <Button icon={<Mail className="size-4" />} onClick={async () => void ((await saved()) && setEmailing(true))}>
             Email
           </Button>
           {q.status === 'draft' && !q.archived_at && (
-            <Button variant="primary" icon={<Send className="size-4" />} busy={busy === 'sent'} onClick={() => act('sent', () => api.quotes.markSent(q.id), `${q.number} marked as sent`)}>
+            <Button variant="primary" icon={<Send className="size-4" />} busy={busy === 'sent'} onClick={() => !blocked() && act('sent', () => api.quotes.markSent(q.id), `${q.number} marked as sent`)}>
               Mark as sent
             </Button>
           )}
           {['draft', 'sent', 'expired'].includes(q.status) && !q.archived_at && (
-            <Button variant={q.status === 'draft' ? 'secondary' : 'primary'} icon={<CheckCircle2 className="size-4" />} onClick={() => setApproving(true)}>
+            <Button variant={q.status === 'draft' ? 'secondary' : 'primary'} icon={<CheckCircle2 className="size-4" />} onClick={() => !blocked() && setApproving(true)}>
               Approve
             </Button>
           )}
@@ -248,7 +261,7 @@ function Builder({ initial, onReload }: { initial: QuoteDetail; onReload: (d: Qu
           <Card>
             <div className="grid grid-cols-6 gap-3">
               <Field label="Customer" className="col-span-3">
-                <CustomerPicker value={edit.customer_id ? { id: edit.customer_id, name: customerName } : null} onChange={(id) => update((e) => ({ ...e, customer_id: id, contact_id: null }))} />
+                <CustomerPicker value={edit.customer_id ? { id: edit.customer_id, name: customerName } : null} onChange={(id) => update((e) => ({ ...e, customer_id: id, contact_id: null, charge_tax_anyway: id === e.customer_id ? e.charge_tax_anyway : false }))} />
               </Field>
               <TextField className="col-span-3" label="Job name" value={edit.job_name} onChange={(v) => update((e) => ({ ...e, job_name: v }))} placeholder="Summer staff tees" />
               <Field label="Quote date" className="col-span-2">

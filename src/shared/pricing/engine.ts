@@ -33,12 +33,17 @@ function imprintSignature(i: ImprintInput): string {
     i.method,
     i.method === 'screen' ? i.colors : 0,
     i.method === 'screen' && i.underbase,
-    [...i.specialty].sort(),
-    i.print_size,
+    i.method === 'screen' ? [...i.specialty].sort() : [],
+    i.method === 'screen' ? i.print_size : 'standard',
     i.method === 'embroidery' ? i.stitch_count : 0,
     i.method === 'dtf' || i.method === 'transfer' ? i.transfer_size : 0,
     i.matrix_id
   ])
+}
+
+/** What decides which screens a screen-print imprint needs (not the underbase, matrix or reorder flag). */
+function screenSignature(i: ImprintInput): string {
+  return JSON.stringify([i.location, i.location === 'custom' ? i.location_custom.trim().toLowerCase() : '', Math.max(0, i.colors), [...i.specialty].sort(), i.print_size])
 }
 
 /** Lines with the same design key carry the same set of imprints (the same print job). */
@@ -71,8 +76,9 @@ export function priceImprint(imp: ImprintInput, qty: number, ctx: PricingContext
   const r = ctx.rules
   const isScreen = imp.method === 'screen'
   if (isScreen && imp.underbase && r.underbase_mode === 'flat_adder') adders.push({ label: 'Underbase', cents: r.underbase_adder_cents })
-  for (const s of imp.specialty) if (r.specialty_adders[s]) adders.push({ label: SPECIALTY_LABELS[s], cents: r.specialty_adders[s] })
-  if (imp.print_size !== 'standard' && r.oversize_adders[imp.print_size]) adders.push({ label: imp.print_size === 'jumbo' ? 'Jumbo print' : 'Oversized print', cents: r.oversize_adders[imp.print_size] })
+  // Specialty inks and print sizes are screen-print options; ignore leftovers from a method change.
+  if (isScreen) for (const s of imp.specialty) if (r.specialty_adders[s]) adders.push({ label: SPECIALTY_LABELS[s], cents: r.specialty_adders[s] })
+  if (isScreen && imp.print_size !== 'standard' && r.oversize_adders[imp.print_size]) adders.push({ label: imp.print_size === 'jumbo' ? 'Jumbo print' : 'Oversized print', cents: r.oversize_adders[imp.print_size] })
   const addersTotal = adders.reduce((t, a) => t + a.cents, 0)
 
   if (!m) {
@@ -204,23 +210,32 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
 
   // ---- automatic per-job fees ----
   const fees: FeeLine[] = []
-  // Screens are burned once per design, not once per shirt color.
+  // Screens are burned once per screen-print imprint, not once per line or shirt color: the
+  // same front on light and dark shirts shares its color screens and adds one underbase screen.
+  // A screen set is a reorder only when every use of it is marked reorder (order-independent).
+  const screenSets = new Map<string, { colors: number; underbase: boolean; reorder: boolean }>()
+  input.lines.forEach((l, i) => {
+    if (qtys[i] === 0) return
+    for (const imp of l.imprints) {
+      if (imp.method !== 'screen') continue
+      const k = screenSignature(imp)
+      const cur = screenSets.get(k)
+      if (cur) {
+        cur.underbase ||= imp.underbase
+        cur.reorder &&= imp.is_reorder
+      } else screenSets.set(k, { colors: Math.max(0, imp.colors), underbase: imp.underbase, reorder: imp.is_reorder })
+    }
+  })
   let screens = 0
   let feeUnits = 0
   let reorderUnits = 0
-  const seenDesigns = new Set<string>()
-  input.lines.forEach((l, i) => {
-    if (qtys[i] === 0 || seenDesigns.has(keys[i])) return
-    seenDesigns.add(keys[i])
-    for (const imp of l.imprints) {
-      if (imp.method !== 'screen') continue
-      const s = Math.max(0, imp.colors) + (imp.underbase ? 1 : 0)
-      const units = r.screen_fee_basis === 'per_screen' ? s : Math.max(0, imp.colors)
-      screens += s
-      if (imp.is_reorder) reorderUnits += units
-      else feeUnits += units
-    }
-  })
+  for (const set of screenSets.values()) {
+    const s = set.colors + (set.underbase ? 1 : 0)
+    const units = r.screen_fee_basis === 'per_screen' ? s : set.colors
+    screens += s
+    if (set.reorder) reorderUnits += units
+    else feeUnits += units
+  }
   if (screens > 0 && r.screen_fee_cents > 0 && !disabled.has('screens')) {
     const full = feeUnits * r.screen_fee_cents
     const reorderUnit = r.screen_fee_cents - applyBp(r.screen_fee_cents, r.reorder_screen_discount_bp)
@@ -247,7 +262,8 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
     if (qtys[i] === 0) return
     for (const imp of l.imprints) {
       if (imp.method !== 'embroidery' || !imp.new_digitizing) continue
-      const k = keys[i] + '#' + imprintSignature(imp)
+      // Per embroidery design (decision 33), whatever else the line carries.
+      const k = imprintSignature(imp)
       if (seenEmb.has(k)) continue
       seenEmb.add(k)
       digitize++
@@ -302,7 +318,8 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
           : `Customer is tax-exempt but the certificate expired ${c.exempt_cert_expires_on}. No tax is charged; switch on “Charge tax anyway” if needed.`,
         severity: 'warn'
       })
-    exempt = !input.charge_tax_anyway
+    // The override only applies while the certificate is expired (decisions 7, 37).
+    exempt = !(expired && input.charge_tax_anyway)
   }
   const taxable = exempt ? 0 : taxableAfterDiscount + rushTaxable + shippingTaxable
   const tax = exempt ? 0 : applyBp(taxable, ctx.tax_bp)
@@ -355,6 +372,6 @@ export function imprintSummary(i: ImprintInput, matrixColumnLabel?: string): str
   else if (i.method === 'embroidery') what = `embroidery, ${i.stitch_count.toLocaleString('en-US')} stitches`
   else if (i.method === 'dtf' || i.method === 'transfer') what = `${METHOD_LABELS[i.method]}${matrixColumnLabel ? `, ${matrixColumnLabel}` : ''}`
   else what = METHOD_LABELS[i.method]
-  const extras = [...i.specialty.map((s) => SPECIALTY_LABELS[s].toLowerCase()), i.print_size !== 'standard' ? i.print_size : ''].filter(Boolean)
+  const extras = i.method === 'screen' ? [...i.specialty.map((s) => SPECIALTY_LABELS[s].toLowerCase()), i.print_size !== 'standard' ? i.print_size : ''].filter(Boolean) : []
   return `${where} – ${what}${extras.length ? ` (${extras.join(', ')})` : ''}`
 }

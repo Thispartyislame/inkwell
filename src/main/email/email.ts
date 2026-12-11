@@ -5,9 +5,9 @@ import { mergeTemplate, parseEmailList } from '@shared/merge-fields'
 import type { EmailCompose, EmailSendInput } from '@shared/ipc'
 import { UserError } from '../db/errors'
 import { logActivity } from '../db/repos/activity'
-import { markInvoiceSent } from '../db/repos/invoices'
+import { assertInvoiceSendable, markInvoiceSent } from '../db/repos/invoices'
 import { getPayment } from '../db/repos/payments'
-import { loadQuote, markSent } from '../db/repos/quotes'
+import { assertSendable, loadQuote, markSent } from '../db/repos/quotes'
 import { getSettings, getSmtpPasswordEnc } from '../db/repos/settings'
 import { buildDocument, writeDocumentPdf, type DocumentKind } from '../documents'
 
@@ -64,6 +64,13 @@ export function compose(db: DB, kind: DocumentKind, id: number, today: string): 
   }
 }
 
+/** Refuse before anything is rendered, saved or sent if "mark as sent" would fail afterwards. */
+function assertMarkable(db: DB, input: Pick<EmailSendInput, 'kind' | 'id' | 'mark_sent'>, today: string) {
+  if (!input.mark_sent) return
+  if (input.kind === 'quote') assertSendable(db, input.id, today)
+  if (input.kind === 'invoice') assertInvoiceSendable(db, input.id, today)
+}
+
 /** After a document goes out: quotes and invoices in draft become Sent. */
 function afterSend(db: DB, kind: DocumentKind, id: number, today: string, markAsSent: boolean, how: string, to?: string) {
   if (kind === 'receipt') {
@@ -84,8 +91,8 @@ export async function sendDocument(db: DB, userData: string, input: EmailSendInp
   if (to.invalid.length || cc.invalid.length) throw new UserError(`Not a valid email address: ${[...to.invalid, ...cc.invalid].join(', ')}`)
   if (!to.valid.length) throw new UserError('Enter at least one recipient')
   if (!input.subject.trim()) throw new UserError('Enter a subject')
-  // Check sendability before rendering (e.g. a quote with no customer)
-  if (input.kind === 'quote' && input.mark_sent && loadQuote(db, input.id).status === 'draft' && !loadQuote(db, input.id).customer_id) throw new UserError('Pick a customer first')
+  // Check sendability before rendering and sending (no customer, blocking pricing warnings, …)
+  assertMarkable(db, input, today)
   const { t, from, replyTo } = await transport(db)
   const { buffer, built } = await writeDocumentPdf(db, userData, input.kind, input.id, today)
   try {
@@ -104,6 +111,7 @@ export async function sendDocument(db: DB, userData: string, input: EmailSendInp
 
 /** No SMTP: save the PDF, show it in its folder and put the message on the clipboard. */
 export async function prepareManualEmail(db: DB, userData: string, input: Omit<EmailSendInput, 'to' | 'cc'> & { to?: string }, today: string): Promise<{ file: string }> {
+  assertMarkable(db, input, today)
   const { file } = await writeDocumentPdf(db, userData, input.kind, input.id, today)
   clipboard.writeText(`${input.to ? `To: ${input.to}\n` : ''}Subject: ${input.subject}\n\n${input.body}`)
   shell.showItemInFolder(file)

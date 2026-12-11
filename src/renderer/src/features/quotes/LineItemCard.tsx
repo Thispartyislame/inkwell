@@ -168,7 +168,15 @@ function ImprintRow({
           aria-label="Method"
           onChange={(e) => {
             const method = e.target.value as QuoteImprint['method']
-            onChange({ ...imp, method, matrix_id: null, underbase: method === 'screen' ? isDark : false, underbase_source: 'auto' })
+            onChange({
+              ...imp,
+              method,
+              matrix_id: null,
+              underbase: method === 'screen' ? isDark : false,
+              underbase_source: 'auto',
+              // Specialty inks and print size are screen-only controls; don't leave hidden values behind.
+              ...(method === 'screen' ? {} : { specialty: [], print_size: 'standard' as const })
+            })
           }}
         >
           {DECORATION_METHODS.map((m) => (

@@ -100,26 +100,56 @@ export function saveSeparation(db: DB, id: number, s: SeparationSave): Separatio
   return getSeparation(db, id)
 }
 
-export function setSeparationOutput(db: DB, id: number, out: { pdf_path: string | null; attachment_id: number | null; thumbnail_id: number | null }): SeparationJob {
-  db.prepare('UPDATE separation_jobs SET output_pdf_path = COALESCE(?, output_pdf_path), output_attachment_id = COALESCE(?, output_attachment_id), thumbnail_attachment_id = COALESCE(?, thumbnail_attachment_id), updated_at = ? WHERE id = ?').run(
-    out.pdf_path,
-    out.attachment_id,
-    out.thumbnail_id,
-    now(),
-    id
-  )
-  return getSeparation(db, id)
+/** True while any separation job reads its art from this stored file (so it must not be deleted). */
+export function separationUsesFile(db: DB, relPath: string): boolean {
+  return !!db.prepare('SELECT 1 FROM separation_jobs WHERE source_rel_path = ? LIMIT 1').get(relPath)
+}
+
+/** Delete attachment rows; returns the stored files nothing references any more, for cleanup. */
+function dropAttachments(db: DB, ids: number[]): string[] {
+  const files: string[] = []
+  for (const aid of ids) {
+    const a = findAttachment(db, aid)
+    if (!a) continue
+    db.prepare('DELETE FROM attachments WHERE id = ?').run(aid)
+    if (!db.prepare('SELECT 1 FROM attachments WHERE rel_path = ? LIMIT 1').get(a.rel_path) && !separationUsesFile(db, a.rel_path)) files.push(a.rel_path)
+  }
+  return files
+}
+
+/**
+ * Record a new export. The films PDF and preview it replaces are removed (row and file, returned
+ * in `files`), so only the current films sit on the quote or invoice.
+ */
+export function setSeparationOutput(db: DB, id: number, out: { pdf_path: string | null; attachment_id: number | null; thumbnail_id: number | null }): { job: SeparationJob; files: string[] } {
+  const prev = getSeparation(db, id)
+  const replaced = [
+    out.attachment_id != null && prev.output_attachment_id != null && prev.output_attachment_id !== out.attachment_id ? prev.output_attachment_id : null,
+    out.thumbnail_id != null && prev.thumbnail_attachment_id != null && prev.thumbnail_attachment_id !== out.thumbnail_id ? prev.thumbnail_attachment_id : null
+  ].filter((x): x is number => x != null)
+  let files: string[] = []
+  db.transaction(() => {
+    db.prepare(
+      'UPDATE separation_jobs SET output_pdf_path = COALESCE(?, output_pdf_path), output_attachment_id = COALESCE(?, output_attachment_id), thumbnail_attachment_id = COALESCE(?, thumbnail_attachment_id), updated_at = ? WHERE id = ?'
+    ).run(out.pdf_path, out.attachment_id, out.thumbnail_id, now(), id)
+    files = dropAttachments(db, replaced)
+  })()
+  return { job: getSeparation(db, id), files }
 }
 
 export function deleteSeparation(db: DB, id: number): { files: string[] } {
   const j = getSeparation(db, id)
-  const files: string[] = []
+  let files: string[] = []
   db.transaction(() => {
     db.prepare('UPDATE quote_imprints SET separation_job_id = NULL WHERE separation_job_id = ?').run(id)
     db.prepare('UPDATE invoice_imprints SET separation_job_id = NULL WHERE separation_job_id = ?').run(id)
-    // The job's own copy of the art (when imported directly, not from an attachment) goes too.
-    if (!j.source_attachment_id) files.push(j.source_rel_path)
     db.prepare('DELETE FROM separation_jobs WHERE id = ?').run(id)
+    // Films and previews kept on the job itself (not on a quote or invoice) go with it.
+    const own = db.prepare("SELECT id FROM attachments WHERE owner_type = 'separation' AND owner_id = ?").all(id) as { id: number }[]
+    files = dropAttachments(db, own.map((a) => a.id))
+    // The art goes too once nothing uses it: no attachment (it was imported directly, or its
+    // attachment was removed while this job still used it) and no other job.
+    if (!db.prepare('SELECT 1 FROM attachments WHERE rel_path = ? LIMIT 1').get(j.source_rel_path) && !separationUsesFile(db, j.source_rel_path)) files.push(j.source_rel_path)
   })()
   return { files }
 }
@@ -138,13 +168,20 @@ export function linkSeparation(db: DB, id: number, t: ImprintTarget, today: stri
       imprints: l.imprints.map((i) => {
         if (i.uid !== t.imprint_uid) return i
         found = true
-        return { ...i, method: 'screen' as const, colors: job.ink_count, underbase: job.has_underbase, underbase_source: 'manual' as const, separation_job_id: id }
+        // Switching method: the old method's matrix would price this screen print (as the
+        // builder does on a method change, drop it and the screen-only leftovers).
+        const reset = i.method === 'screen' ? {} : { matrix_id: null, specialty: [], print_size: 'standard' as const }
+        return { ...i, ...reset, method: 'screen' as const, colors: job.ink_count, underbase: job.has_underbase, underbase_source: 'manual' as const, separation_job_id: id }
       })
     }))
     if (!found) throw new UserError('That imprint is no longer on the document')
     return { ...e, lines }
   }
   db.transaction(() => {
+    // A job is linked to one imprint: unlink the one it had (the badge only; that document's
+    // colors stay as they are). Rolled back with the rest if the new link is refused.
+    db.prepare('UPDATE quote_imprints SET separation_job_id = NULL WHERE separation_job_id = ?').run(id)
+    db.prepare('UPDATE invoice_imprints SET separation_job_id = NULL WHERE separation_job_id = ?').run(id)
     if (t.kind === 'quote') {
       const q = loadQuote(db, t.id)
       if (!isEditable(q)) throw new UserError(`${q.number} is ${q.status}; revise it to link separations`)

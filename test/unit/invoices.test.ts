@@ -11,11 +11,14 @@ import {
   listInvoices,
   loadInvoice,
   markInvoiceSent,
+  assertInvoiceSendable,
   repriceInvoice,
   saveInvoice,
+  setInvoiceArchived,
   voidInvoice
 } from '../../src/main/db/repos/invoices'
-import { listPayments, recordPayment, voidPayment } from '../../src/main/db/repos/payments'
+import { listPayments, paidAsOf, recordPayment, voidPayment } from '../../src/main/db/repos/payments'
+import { dashboard, salesByPeriod } from '../../src/main/db/repos/reports'
 import { getRules, saveRules } from '../../src/main/db/repos/pricing'
 import { approveQuote, createQuote, getQuoteDetail, loadQuote, markSent, reviseQuote, saveQuote } from '../../src/main/db/repos/quotes'
 import { editableSettings, getSettings, saveSettings } from '../../src/main/db/repos/settings'
@@ -117,7 +120,8 @@ describe('converting a quote', () => {
     recordPayment(db, pay({ quote_id: q.id, amount_cents: 12042, method: 'venmo' }))
     expect(getQuoteDetail(db, q.id, TODAY).breakdown.balance_cents).toBe(24084 - 12042)
     const inv = convertQuote(db, q.id, TODAY)
-    expect(inv).toMatchObject({ paid_cents: 12042, balance_cents: 12042, status: 'partially_paid' })
+    // still a draft until it goes out (decision 75)
+    expect(inv).toMatchObject({ paid_cents: 12042, balance_cents: 12042, status: 'draft' })
     const payments = listPayments(db, { invoice_id: inv.id })
     expect(payments).toHaveLength(1)
     expect(payments[0]).toMatchObject({ is_deposit: true, receipt_number: 'R-1001', applied_to: 'INV-1001' })
@@ -156,8 +160,8 @@ describe('payments and statuses', () => {
     const e = iEdit(loadInvoice(db, inv.id))
     e.lines[0].sizes = [{ size: 'M', qty: 26 }]
     saveInvoice(db, e, TODAY)
-    expect(loadInvoice(db, inv.id)).toMatchObject({ total_cents: Math.round((26 * 825 + 2500) * 1.08), paid_cents: 500, status: 'partially_paid' })
-    markInvoiceSent(db, inv.id, TODAY)
+    expect(loadInvoice(db, inv.id)).toMatchObject({ total_cents: Math.round((26 * 825 + 2500) * 1.08), paid_cents: 500, status: 'draft' })
+    expect(markInvoiceSent(db, inv.id, TODAY).status).toBe('partially_paid')
     expect(() => saveInvoice(db, e, TODAY)).toThrow(/already sent/)
   })
 
@@ -259,5 +263,133 @@ describe('upgrading a Phase 2 database', () => {
     migrate(old)
     expect(loadQuote(old, q.id).number).toBe('Q-1001')
     expect(createInvoice(old, { customer_id: c.id }, TODAY).number).toBe('INV-1001')
+  })
+})
+
+describe('billing section review fixes', () => {
+  it('billing-1: an unsent invoice holding a deposit is not issued (balance, unpaid, overdue, sales)', () => {
+    const q = approvedQuote()
+    recordPayment(db, pay({ quote_id: q.id, amount_cents: 10000 }))
+    const inv = convertQuote(db, q.id, TODAY)
+    expect(inv).toMatchObject({ status: 'draft', paid_cents: 10000, balance_cents: 14084 })
+    expect(getCustomerDetail(db, customerId).balance_cents).toBe(0)
+    expect(listInvoices(db, { status: 'unpaid' })).toEqual([])
+    expect(listInvoices(db, { status: 'overdue', today: '2027-01-01' })).toEqual([])
+    expect(invoiceDisplayStatus(loadInvoice(db, inv.id), '2027-01-01')).toBe('draft')
+    expect(dashboard(db, '2027-01-01').outstanding.count).toBe(0)
+    expect(salesByPeriod(db, '2026-01-01', '2026-12-31').reduce((t, r) => t + r.net_sales_cents, 0)).toBe(0)
+    // a blank draft with a payment behaves the same
+    const blank = createInvoice(db, { customer_id: customerId }, TODAY)
+    recordPayment(db, pay({ invoice_id: blank.id, amount_cents: 500 }))
+    expect(loadInvoice(db, blank.id).status).toBe('draft')
+    // sending makes it count
+    markInvoiceSent(db, inv.id, TODAY)
+    expect(loadInvoice(db, inv.id).status).toBe('partially_paid')
+    expect(getCustomerDetail(db, customerId).balance_cents).toBe(14084)
+  })
+
+  it('billing-2: the customer can’t change while the invoice holds payments', () => {
+    const other = saveCustomer(db, { ...customer, company_name: 'Other Co', email: 'o@example.com' }).id
+    const q = approvedQuote()
+    const p = recordPayment(db, pay({ quote_id: q.id, amount_cents: 10000 }))
+    const inv = convertQuote(db, q.id, TODAY)
+    expect(() => saveInvoice(db, { ...iEdit(inv), customer_id: other, contact_id: null }, TODAY)).toThrow(/payments from Riverside Brewing/)
+    expect(() => saveInvoice(db, { ...iEdit(inv), customer_id: null, contact_id: null }, TODAY)).toThrow(/payments from/)
+    // same customer still saves
+    saveInvoice(db, { ...iEdit(inv), po_number: 'PO-1' }, TODAY)
+    voidPayment(db, p.id, '')
+    expect(saveInvoice(db, { ...iEdit(loadInvoice(db, inv.id)), customer_id: other, contact_id: null }, TODAY).invoice.customer_id).toBe(other)
+  })
+
+  it('billing-3: a reprinted receipt shows paid-to-date as of that payment', () => {
+    const inv = convertQuote(db, approvedQuote().id, TODAY)
+    markInvoiceSent(db, inv.id, TODAY)
+    const r1 = recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 10000 }))
+    const r2 = recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 14084 }))
+    expect(paidAsOf(db, r1)).toBe(10000)
+    expect(paidAsOf(db, r2)).toBe(24084)
+    // an earlier-dated payment entered later counts before r1
+    const r0 = recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 100, received_on: '2026-11-20' }))
+    expect(paidAsOf(db, r0)).toBe(100)
+    expect(paidAsOf(db, listPayments(db, { invoice_id: inv.id }).find((x) => x.id === r1.id)!)).toBe(10100)
+    // voided: shows the figures it had
+    const v = voidPayment(db, r1.id, '')
+    expect(paidAsOf(db, v)).toBe(10100)
+    expect(paidAsOf(db, listPayments(db, { invoice_id: inv.id }).find((x) => x.id === r2.id)!)).toBe(14184)
+    // deposits on a quote
+    const q = approvedQuote()
+    const d1 = recordPayment(db, pay({ quote_id: q.id, amount_cents: 2000 }))
+    recordPayment(db, pay({ quote_id: q.id, amount_cents: 3000 }))
+    expect(paidAsOf(db, d1)).toBe(2000)
+  })
+
+  it('billing-4: voiding a converted invoice returns its deposits to the quote', () => {
+    const q = approvedQuote()
+    recordPayment(db, pay({ quote_id: q.id, amount_cents: 10000 }))
+    const inv = convertQuote(db, q.id, TODAY)
+    markInvoiceSent(db, inv.id, TODAY)
+    const direct = recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 500 }))
+    expect(() => voidInvoice(db, inv.id, '')).toThrow(/payments/)
+    expect(listPayments(db, { invoice_id: inv.id })).toHaveLength(2) // rolled back
+    voidPayment(db, direct.id, '')
+    expect(voidInvoice(db, inv.id, 'Wrong sizes')).toMatchObject({ status: 'void', paid_cents: 0, balance_cents: 0 })
+    expect(listPayments(db, { quote_id: q.id }).map((p) => p.receipt_number)).toEqual(['R-1001'])
+    const again = convertQuote(db, q.id, TODAY)
+    expect(again).toMatchObject({ number: 'INV-1002', paid_cents: 10000 })
+    expect(listPayments(db, { invoice_id: again.id }).map((p) => p.receipt_number)).toEqual(['R-1001'])
+  })
+
+  it('billing-5: invoices are checked before emailing with “mark as sent”', () => {
+    const blank = createInvoice(db, { customer_id: null }, TODAY)
+    expect(() => assertInvoiceSendable(db, blank.id, TODAY)).toThrow(/Pick a customer/)
+    const empty = createInvoice(db, { customer_id: customerId }, TODAY)
+    expect(() => assertInvoiceSendable(db, empty.id, TODAY)).toThrow(/Add something to bill/)
+    const inv = convertQuote(db, approvedQuote().id, TODAY)
+    expect(() => assertInvoiceSendable(db, inv.id, TODAY)).not.toThrow()
+    expect(loadInvoice(db, inv.id).sent_at).toBeNull()
+  })
+
+  it('billing-6: an invoice with a balance due can’t be archived', () => {
+    const inv = convertQuote(db, approvedQuote().id, TODAY)
+    markInvoiceSent(db, inv.id, TODAY)
+    expect(() => setInvoiceArchived(db, inv.id, true)).toThrow(/balance due/)
+    expect(getCustomerDetail(db, customerId).balance_cents).toBe(24084)
+    recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 24084 }))
+    expect(setInvoiceArchived(db, inv.id, true).archived_at).toBeTruthy()
+    // drafts can still be archived
+    const d = createInvoice(db, { customer_id: customerId }, TODAY)
+    expect(setInvoiceArchived(db, d.id, true).archived_at).toBeTruthy()
+  })
+
+  it('billing-7: a sent $0 invoice is paid and its PDF says so', async () => {
+    const { invoiceDocument } = await import('../../src/shared/documents')
+    const inv = createInvoice(db, { customer_id: customerId }, TODAY)
+    saveInvoice(db, { ...iEdit(inv), fees: [{ uid: 'f1', fee_preset_id: null, name: 'Comp', kind: 'other', basis: 'per_job', quantity: 1, amount_cents: 0, taxable: false }] }, TODAY)
+    const sent = markInvoiceSent(db, inv.id, TODAY)
+    expect(sent).toMatchObject({ status: 'paid', balance_cents: 0 })
+    expect(sent.paid_at).toBeTruthy()
+    const d = getInvoiceDetail(db, inv.id, TODAY)
+    const doc = invoiceDocument({ invoice: d.invoice, customer: d.customer, breakdown: d.breakdown, settings: getSettings(db), logo_url: '', images: [], payments: d.payments, source_quote_number: null })
+    expect(doc.stamp).toBe('PAID')
+    expect(doc.how_to_pay).toBe('')
+  })
+})
+
+describe('migration 007', () => {
+  it('fixes statuses of unsent invoices with payments and sent $0 invoices', async () => {
+    const { MIGRATIONS } = await import('../../src/main/db/migrate')
+    const old = new Database(':memory:')
+    old.pragma('foreign_keys = ON')
+    migrate(old, MIGRATIONS.filter((m) => m.version <= 6))
+    seedIfEmpty(old)
+    const ins = old.prepare(`INSERT INTO invoices (number, status, issued_on, total_cents, paid_cents, balance_cents, sent_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'x', 'x')`)
+    const a = ins.run('INV-1', 'partially_paid', TODAY, 1000, 500, 500, null).lastInsertRowid
+    const b = ins.run('INV-2', 'sent', TODAY, 0, 0, 0, '2026-11-21T00:00:00Z').lastInsertRowid
+    const c = ins.run('INV-3', 'partially_paid', TODAY, 1000, 500, 500, '2026-11-21T00:00:00Z').lastInsertRowid
+    migrate(old)
+    const st = (id: number | bigint) => (old.prepare('SELECT status, paid_at FROM invoices WHERE id = ?').get(id) as { status: string; paid_at: string | null })
+    expect(st(a)).toEqual({ status: 'draft', paid_at: null })
+    expect(st(b)).toEqual({ status: 'paid', paid_at: '2026-11-21T00:00:00Z' })
+    expect(st(c).status).toBe('partially_paid')
   })
 })

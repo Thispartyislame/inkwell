@@ -5,6 +5,7 @@ import type { QuoteBreakdown } from '@shared/pricing/types'
 import {
   isEditable,
   priceQuoteDoc,
+  sendBlocker,
   QuoteEditSchema,
   type FrozenPricing,
   type QuoteDetail,
@@ -196,6 +197,15 @@ function freeze(db: DB, q: QuoteRecord, today: string): QuoteBreakdown {
 function requireSendable(q: QuoteRecord, b: QuoteBreakdown): void {
   if (!q.customer_id) throw new UserError('Pick a customer first')
   if (!q.lines.length || b.total_pieces === 0) throw new UserError('Add at least one line item with quantities')
+  const blocker = sendBlocker(b)
+  if (blocker) throw new UserError(blocker)
+}
+
+/** Throws the same error markSent would for a draft, without changing anything (used before emailing). */
+export function assertSendable(db: DB, id: number, today: string): void {
+  const q = loadQuote(db, id)
+  if (q.status !== 'draft') return
+  requireSendable(q, priceWith(q, effectivePricing(db, q, today)))
 }
 
 export function markSent(db: DB, id: number, today: string): QuoteRecord {

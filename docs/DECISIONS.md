@@ -197,3 +197,66 @@ Choices not dictated by `docs/BUILD_PROMPT.md`. Newest at the bottom.
     Release) or a manual run. The Windows job proves install and uninstall work. The NSIS
     uninstaller asks whether to delete `%APPDATA%\Inkwell` (default: keep), never during
     updates or silent uninstalls.
+68. **Restore stages a copy first.** The chosen backup is validated and copied to
+    `userData/restore-pending.db` before the "before-restore" safety backup, because that
+    backup prunes to the newest 30 and can delete the file being restored. If the swap fails,
+    the live database is reopened so the app keeps working.
+69. **CSV merge import replaces only the costs the file set.** `groupCsvRows` reports
+    `costs_present`; size groups without a cost are filled down only for new garments. Rows
+    with no style number match existing garments (also without a style number) on brand + name.
+70. **The logo is changed only by pickLogo/clearLogo.** `settings.save` keeps the stored
+    `logo_path`, so a form opened before a logo change can't write the old path back.
+71. **Screens are counted per screen-print imprint, not per line design.** Imprints with the
+    same location, colors, specialty inks and print size share their color screens across all
+    lines; the underbase adds one screen if any of those lines needs it (white and black shirts
+    with the same 3-color front = 4 screens). A screen set gets the reorder discount only when
+    every use of it is marked reorder. Digitizing is likewise once per embroidery imprint,
+    whatever else the line carries. The full design key is still used to combine quantities.
+72. **"Charge tax anyway" only works while the exemption certificate is expired.** With a valid
+    certificate the flag is ignored (and the builder clears it when the customer changes).
+73. **Specialty inks and print size are screen-print options.** The engine ignores them on other
+    methods and the builder clears them when the method changes.
+74. **Blocking pricing warnings stop a quote going out.** "No price matrix" and a "not allowed"
+    column limit refuse Mark as sent, approving a draft and emailing with "mark as sent". The
+    quote builder also refuses status, PDF and email actions while the current edit isn't saved.
+75. **An invoice is issued when it is sent, not when money arrives** (refines 44 and 48). An
+    unsent invoice stays Draft whatever has been paid on it (the paid amount and balance are
+    still kept), so a deposit carried over from a quote doesn't put it in the customer balance,
+    the unpaid/overdue lists, the dashboard or sales. Sending moves it to Partially paid or Paid.
+    A sent invoice with nothing to pay ($0) is Paid. Migration 007 fixes stored statuses.
+76. **The customer of an invoice can't change while it holds live payments**:
+    void the payments first, so a payment never ends up billed to someone who didn't pay it.
+77. **Receipts are fixed at their payment**: "Paid to date" counts live payments on the same
+    invoice or quote received up to and including that one (by date, then entry order), so a
+    reprint or email reads the same later. A voided receipt shows the figures it had. The
+    invoice/quote total shown is the current one.
+78. **Voiding a converted invoice returns the quote's deposits to the quote**, keeping their
+    receipt numbers, so they carry over to the next invoice. Void is still refused while live
+    payments recorded directly on the invoice exist (refines 43).
+79. **Emailing with "mark as sent" checks first** (void, archived, no customer, nothing to bill)
+    and refuses before anything is rendered, saved or sent, for invoices as for quotes (74). The
+    no-SMTP "Save PDF & copy message" path does the same check.
+80. **A sent invoice with a balance due can't be archived**: collect or void it first. Archiving
+    would otherwise drop the debt from the customer balance and dashboard while reports still
+    count the sale.
+81. **An approved quote always has a production stage.** It is a job until it is invoiced,
+    declined or archived, so "Not on production board" is offered only on invoices; clearing a
+    quote's stage is refused. Voiding a converted invoice hands the stage the job had reached
+    back to the quote, so re-invoicing carries on from there (refines 78).
+82. **CSV exports neutralise formulas.** A text cell starting with = + - @, tab or CR gets a
+    leading apostrophe so a spreadsheet shows it as text; plain numbers (including negative
+    money like "-12.50") are left alone.
+83. **The dashboard's month-on-month change is like for like**: this month to date against last
+    month up to the same day (or its last day when it is shorter). The full last month still
+    shows in the table as "Last month (full)".
+84. **The underbase under a halftone is the same dots, not a solid.** Gradients and tints get
+    white only under their ink dots (unchoked, since choking a dot that small would erase it), so
+    a fade ends in the shirt color. Solid areas are under-based and choked as before.
+85. **A separation's art stays while a job uses it.** Removing a quote/invoice attachment that a
+    separation job was started from deletes the row but keeps the file; the file goes when the
+    last job using it is deleted (and no attachment points at it).
+86. **Only the latest films are kept.** A new films PDF or preview replaces the job's previous
+    one (row and file); the preview is stored as a proof, not a film. Deleting a job removes the
+    films and previews it kept on itself. A job links to one imprint at a time: linking it again
+    clears the "from separations" badge on the old imprint (that document's colors stay), and
+    linking a non-screen imprint drops its old matrix like a method change in the builder.

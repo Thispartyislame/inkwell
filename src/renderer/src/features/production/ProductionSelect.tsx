@@ -15,7 +15,7 @@ export function ProductionSelect({ kind, id, value, onChanged }: { kind: 'quote'
       <Select
         className="h-7 w-44 text-xs"
         aria-label="Production status"
-        value={value ?? ''}
+        value={value ?? (kind === 'quote' ? 'awaiting_art' : '')}
         onChange={async (e) => {
           const v = (e.target.value || null) as ProductionStatus | null
           const ok = await run(() => api.production.setStatus({ kind, id }, v), v ? `Production: ${PRODUCTION_LABELS[v]}` : 'Removed from the production board')
@@ -25,7 +25,7 @@ export function ProductionSelect({ kind, id, value, onChanged }: { kind: 'quote'
           }
         }}
       >
-        <option value="">Not on production board</option>
+        {kind === 'invoice' && <option value="">Not on production board</option>}
         {PRODUCTION_STATUSES.map((s) => (
           <option key={s} value={s}>
             {PRODUCTION_LABELS[s]}

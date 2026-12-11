@@ -15,7 +15,7 @@ import { useNewQuote } from '../quotes/QuotesList'
 function Change({ now, before }: { now: number; before: number }) {
   if (!before) return null
   const pct = Math.round(((now - before) / before) * 100)
-  return <span className={cx('text-xs font-medium', pct >= 0 ? 'text-emerald-600' : 'text-red-600')}>{pct >= 0 ? '▲' : '▼'} {Math.abs(pct)}% vs last month</span>
+  return <span className={cx('text-xs font-medium', pct >= 0 ? 'text-emerald-600' : 'text-red-600')}>{pct >= 0 ? '▲' : '▼'} {Math.abs(pct)}% vs same point last month</span>
 }
 
 function Stat({ icon, label, value, sub, to, tone }: { icon: ReactNode; label: string; value: string; sub?: ReactNode; to: string; tone?: 'red' | 'amber' }) {
@@ -111,7 +111,7 @@ export function Dashboard() {
         <Stat icon={<FileText className="size-4" />} label="Quotes awaiting response" value={String(d.awaiting.count)} sub={`${formatMoney(d.awaiting.total_cents)} quoted`} to="/quotes?status=sent" />
         <Stat icon={<Wallet className="size-4" />} label="Outstanding balance" value={formatMoney(d.outstanding.total_cents)} sub={`${d.outstanding.count} unpaid invoice${d.outstanding.count === 1 ? '' : 's'}`} to="/invoices?status=unpaid" />
         <Stat icon={<AlertTriangle className="size-4" />} label="Overdue" value={formatMoney(d.overdue.total_cents)} sub={`${d.overdue.count} invoice${d.overdue.count === 1 ? '' : 's'} past due`} to="/invoices?status=overdue" tone={d.overdue.count ? 'red' : undefined} />
-        <Stat icon={<Receipt className="size-4" />} label="Sales this month" value={formatMoney(d.sales.this_month_cents)} sub={<Change now={d.sales.this_month_cents} before={d.sales.last_month_cents} />} to="/reports" />
+        <Stat icon={<Receipt className="size-4" />} label="Sales this month" value={formatMoney(d.sales.this_month_cents)} sub={<Change now={d.sales.this_month_cents} before={d.sales.last_month_to_date_cents} />} to="/reports" />
       </div>
 
       {firstRun && <GettingStarted />}
@@ -155,18 +155,21 @@ export function Dashboard() {
               <tr className="text-left text-xs text-slate-500">
                 <th className="pb-1 font-medium" />
                 <th className="pb-1 text-right font-medium">This month</th>
-                <th className="pb-1 text-right font-medium">Last month</th>
+                <th className="pb-1 text-right font-medium">Last month to date</th>
+                <th className="pb-1 text-right font-medium">Last month (full)</th>
               </tr>
             </thead>
             <tbody>
               <tr className="border-t border-slate-100 dark:border-slate-800">
                 <td className="py-1.5">Sales invoiced (before tax)</td>
                 <td className="py-1.5 text-right font-semibold">{formatMoney(d.sales.this_month_cents)}</td>
+                <td className="py-1.5 text-right">{formatMoney(d.sales.last_month_to_date_cents)}</td>
                 <td className="py-1.5 text-right">{formatMoney(d.sales.last_month_cents)}</td>
               </tr>
               <tr className="border-t border-slate-100 dark:border-slate-800">
                 <td className="py-1.5">Payments collected</td>
                 <td className="py-1.5 text-right font-semibold">{formatMoney(d.sales.collected_this_month_cents)}</td>
+                <td className="py-1.5 text-right">{formatMoney(d.sales.collected_last_month_to_date_cents)}</td>
                 <td className="py-1.5 text-right">{formatMoney(d.sales.collected_last_month_cents)}</td>
               </tr>
             </tbody>

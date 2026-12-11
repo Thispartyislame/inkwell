@@ -95,10 +95,8 @@ function SettingsForm({ settings }: { settings: Settings }) {
 
   const setLogo = async (clear: boolean) => {
     const s = await run(() => (clear ? api.settings.clearLogo() : api.settings.pickLogo()))
-    if (s) {
-      qc.setQueryData(['settings'], s)
-      f.set('logo_path', s.logo_path)
-    }
+    // keep unsaved edits in the form: update only the logo in the cache (keeping updated_at, the form's key)
+    if (s) qc.setQueryData<Settings>(['settings'], (old) => (old ? { ...old, logo_path: s.logo_path } : s))
   }
 
   const savePassword = async (clear: boolean) => {

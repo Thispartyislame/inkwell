@@ -208,7 +208,7 @@ export function invoiceDocument({ invoice: inv, customer, breakdown: b, settings
     { label: 'In-hands date', value: formatDate(inv.in_hands_on) }
   ].filter((m) => m.value)
 
-  const paid = inv.status !== 'void' && inv.total_cents > 0 && balance <= 0
+  const paid = inv.status !== 'void' && balance <= 0 && (inv.total_cents > 0 || !!inv.sent_at)
   return {
     type: 'invoice',
     title: 'Invoice',

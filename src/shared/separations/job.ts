@@ -1,3 +1,5 @@
+import type { InvoiceListRow } from '../invoice'
+import type { QuoteListRow } from '../quote'
 import type { DetectedColor, SeparationSettings } from './types'
 
 export type SourceKind = 'svg' | 'pdf' | 'ai' | 'eps'
@@ -62,3 +64,18 @@ export interface ImprintTarget {
 }
 
 export const SOURCE_EXTENSIONS: Record<string, SourceKind> = { svg: 'svg', pdf: 'pdf', ai: 'ai', eps: 'eps' }
+
+type TargetRow = { id: number; number: string; customer_name: string; job_name: string; archived_at: string | null }
+
+/**
+ * Documents a separation can be linked to: the ones linkSeparation accepts (isEditable /
+ * isInvoiceEditable). List rows carry no sent_at, but an unsent, non-void invoice is always a
+ * draft (decision 75), so "draft and not archived" is the same test for both.
+ */
+export function linkTargets(quotes: (TargetRow & Pick<QuoteListRow, 'status'>)[], invoices: (TargetRow & Pick<InvoiceListRow, 'status'>)[]): { value: string; label: string }[] {
+  const label = (d: TargetRow) => `${d.number} · ${d.customer_name || 'No customer'}${d.job_name ? ` · ${d.job_name}` : ''}`
+  return [
+    ...quotes.filter((q) => q.status === 'draft' && !q.archived_at).map((q) => ({ value: `quote:${q.id}`, label: label(q) })),
+    ...invoices.filter((i) => i.status === 'draft' && !i.archived_at).map((i) => ({ value: `invoice:${i.id}`, label: label(i) }))
+  ]
+}

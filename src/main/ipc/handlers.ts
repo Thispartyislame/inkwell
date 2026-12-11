@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ApiImpl } from '@shared/ipc'
-import { backupDatabase, listBackups, validateBackup } from '../backup/backup'
+import { backupDatabase, listBackups, stageRestore } from '../backup/backup'
 import { UserError } from '../db/errors'
 import { MIGRATIONS, schemaVersion } from '../db/migrate'
 import { addAttachment, deleteAttachmentRow, findAttachment, getAttachment } from '../db/repos/attachments'
@@ -54,10 +54,17 @@ export function createHandlers(ctx: MainContext): ApiImpl {
   }
 
   const restoreFrom = async (file: string) => {
-    validateBackup(file, MIGRATIONS[MIGRATIONS.length - 1].version)
-    // Safety net: keep the current data before replacing it.
-    await doBackup('before-restore')
-    ctx.restartWithDatabase(file)
+    // Stage a validated copy first: the safety backup below prunes old backups, which can
+    // include the very file being restored (the oldest of 30).
+    const staged = stageRestore(file, path.join(ctx.userData, 'restore-pending.db'), MIGRATIONS[MIGRATIONS.length - 1].version)
+    try {
+      // Safety net: keep the current data before replacing it.
+      await doBackup('before-restore')
+      ctx.restartWithDatabase(staged)
+    } catch (err) {
+      fs.rmSync(staged, { force: true })
+      throw err
+    }
     return { restarting: true }
   }
 

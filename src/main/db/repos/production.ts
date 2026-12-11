@@ -14,6 +14,8 @@ type DB = Database.Database
 
 export function setProductionStatus(db: DB, job: JobRef, status: ProductionStatus | null): void {
   if (status !== null && !isProductionStatus(status)) throw new UserError('Unknown production status')
+  // An approved quote is a job until it's invoiced, declined or archived, so it always has a stage.
+  if (status === null && job.kind === 'quote') throw new UserError('An approved quote stays on the production board. Decline or archive it to take it off.')
   const table = job.kind === 'quote' ? 'quotes' : 'invoices'
   db.transaction(() => {
     const row = db.prepare(`SELECT production_status FROM ${table} WHERE id = ?`).get(job.id) as { production_status: string | null } | undefined

@@ -54,6 +54,20 @@ describe('groupCsvRows', () => {
     expect(hood.cost_2xl_cents).toBe(900)
   })
 
+  it('records which size groups had a cost in the file', () => {
+    const base = groupCsvRows([{ brand: 'Gildan', style: '5000', name: 'Tee', color: '', size: '', cost: '2.75' }], mapping).garments[0]
+    expect(base.cost_2xl_cents).toBe(275) // filled down for a new garment
+    expect(base.costs_present).toEqual(['base'])
+    const skus = groupCsvRows(
+      [
+        { brand: 'Gildan', style: '5000', name: 'Tee', color: '', size: 'S', cost: '2.75' },
+        { brand: 'Gildan', style: '5000', name: 'Tee', color: '', size: '3XL', cost: '5.00' }
+      ],
+      mapping
+    ).garments[0]
+    expect(skus.costs_present).toEqual(['base', '3xl'])
+  })
+
   it('reports bad rows without stopping', () => {
     const { garments, errors } = groupCsvRows(
       [

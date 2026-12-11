@@ -9,6 +9,7 @@ import { addAttachment, deleteAttachmentRow, getAttachment, listAttachments, upd
 import * as invoices from '../db/repos/invoices'
 import * as payments from '../db/repos/payments'
 import * as quotes from '../db/repos/quotes'
+import { separationUsesFile } from '../db/repos/separations'
 import { buildDocument, writeDocumentPdf } from '../documents'
 import { compose, prepareManualEmail, sendDocument, sendTestEmail } from '../email/email'
 import { removeStoredFile, resolveInside, storeFile } from '../files/files'
@@ -119,7 +120,8 @@ export function createDocumentHandlers(ctx: MainContext): DocHandlers {
         const a = getAttachment(db(), id)
         if (a.owner_type !== 'quote' && a.owner_type !== 'invoice') throw new UserError('That file can’t be removed here')
         deleteAttachmentRow(db(), id)
-        removeStoredFile(ctx.userData, a.rel_path)
+        // A separation started from this artwork still reads it: keep the file until the job goes.
+        if (!separationUsesFile(db(), a.rel_path)) removeStoredFile(ctx.userData, a.rel_path)
       }
     },
 

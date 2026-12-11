@@ -1,7 +1,12 @@
-/** CSV export (RFC 4180): quote fields containing commas, quotes or line breaks. */
+/**
+ * CSV export (RFC 4180): quote fields containing commas, quotes or line breaks.
+ * Text that a spreadsheet would run as a formula (starts with = + - @, tab or CR) gets a leading
+ * apostrophe; plain numbers such as csvMoney output ("-12.50") are left alone.
+ */
 export function csvCell(v: unknown): string {
   if (v === null || v === undefined) return ''
-  const s = String(v)
+  let s = String(v)
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

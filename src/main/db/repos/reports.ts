@@ -212,6 +212,9 @@ export function dashboard(db: DB, today: string): DashboardSummary {
   const thisMonth = [monthStart(today), monthEnd(today)] as const
   const lastMonthDay = addDays(monthStart(today), -1)
   const lastMonth = [monthStart(lastMonthDay), lastMonthDay] as const
+  // Last month up to the same day of the month (or its last day when it's shorter).
+  const sameDay = lastMonth[0].slice(0, 8) + today.slice(8, 10)
+  const lastMonthToDate = [lastMonth[0], sameDay < lastMonthDay ? sameDay : lastMonthDay] as const
   const net = (r: readonly [string, string]) => invoiceFacts(db, r[0], r[1]).reduce((t, x) => t + x.net_sales, 0)
   const collected = (r: readonly [string, string]) =>
     (db.prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS s FROM payments WHERE voided_at IS NULL AND received_on BETWEEN ? AND ?`).get(r[0], r[1]) as { s: number }).s
@@ -236,7 +239,14 @@ export function dashboard(db: DB, today: string): DashboardSummary {
     expiring: { count: expiring.length, total_cents: sum(expiring), items: expiring.slice(0, 6) },
     outstanding: { count: unpaid.length, total_cents: sum(unpaid), items: unpaid.slice(0, 6) },
     overdue: { count: overdue.length, total_cents: sum(overdue), items: overdue.slice(0, 6) },
-    sales: { this_month_cents: net(thisMonth), last_month_cents: net(lastMonth), collected_this_month_cents: collected(thisMonth), collected_last_month_cents: collected(lastMonth) },
+    sales: {
+      this_month_cents: net(thisMonth),
+      last_month_cents: net(lastMonth),
+      last_month_to_date_cents: net(lastMonthToDate),
+      collected_this_month_cents: collected(thisMonth),
+      collected_last_month_cents: collected(lastMonth),
+      collected_last_month_to_date_cents: collected(lastMonthToDate)
+    },
     in_hands: jobs.map((r) => ({ kind: r.kind as 'quote' | 'invoice', id: r.id as number, number: r.number as string, customer: name(r), job_name: r.job_name as string, in_hands_on: r.in_hands_on as string, production_status: (r.production_status as string) ?? null }))
   }
 }

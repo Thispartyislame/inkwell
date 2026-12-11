@@ -69,7 +69,7 @@ export interface Plate {
   pms: string
   /** ink color, for the composite preview */
   hex: string
-  /** SVG path data in art points (origin at the art's top-left), even-odd fill */
+  /** SVG path data in art points (origin at the art’s top-left), nonzero fill: outer contours and halftone dots clockwise, holes counter-clockwise */
   d: string
   area: number
   halftone: boolean

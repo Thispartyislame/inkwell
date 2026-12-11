@@ -172,6 +172,13 @@ describe('adders and size upcharges', () => {
     const b = priceQuote(quote([line({ M: 24 }, [imprint({ specialty: ['puff'], print_size: 'jumbo' })])]), ctx())
     expect(b.lines[0].decoration_per_piece_cents).toBe(400 + 50 + 100)
   })
+  it('specialty and oversize leftovers on a non-screen imprint are not charged or listed', () => {
+    const emb = imprint({ method: 'embroidery', stitch_count: 5000, specialty: ['puff'], print_size: 'jumbo' })
+    const b = priceQuote(quote([line({ M: 24 }, [emb])], noScreens), ctx())
+    expect(b.lines[0].imprints[0].adders).toEqual([])
+    expect(b.lines[0].decoration_per_piece_cents).toBe(600) // 24-piece break, no adders
+    expect(imprintSummary(emb)).toBe('Front – embroidery, 5,000 stitches')
+  })
   it('prices each size group with its own cost and upcharge', () => {
     const b = priceQuote(quote([line({ M: 20, '2XL': 2, '3XL': 1, '5XL': 1 })], noScreens), ctx())
     // 24 pieces → print 400
@@ -228,6 +235,26 @@ describe('screens and auto fees', () => {
   it('auto fees can be waived', () => {
     const b = priceQuote(quote([line({ M: 24 })], noScreens), ctx())
     expect(b.fees).toEqual([])
+  })
+  it('the same design on light and dark shirts shares its color screens plus one underbase', () => {
+    const b = priceQuote(quote([line({ M: 24 }, [imprint({ colors: 3 })]), line({ L: 24 }, [imprint({ colors: 3, underbase: true })])]), ctx())
+    expect(b.screens).toBe(4)
+    expect(b.fees.find((f) => f.key === 'auto:screens')?.amount_cents).toBe(4 * 2000)
+  })
+  it('a front-only line and a front+back line share the front screens', () => {
+    const b = priceQuote(quote([line({ M: 24 }, [imprint({ colors: 3 })]), line({ L: 24 }, [imprint({ colors: 3 }), imprint({ location: 'back', colors: 1 })])]), ctx())
+    expect(b.screens).toBe(4)
+  })
+  it('a screen set gets the reorder discount only when every use is a reorder, in any line order', () => {
+    const mixed = (first: boolean) => priceQuote(quote([line({ M: 24 }, [imprint({ colors: 2, is_reorder: first })]), line({ L: 24 }, [imprint({ colors: 2, is_reorder: !first })])]), ctx())
+    expect(mixed(true).fees.find((f) => f.key === 'auto:screens')?.amount_cents).toBe(2 * 2000)
+    expect(mixed(false).fees.find((f) => f.key === 'auto:screens')?.amount_cents).toBe(2 * 2000)
+  })
+  it('digitizing is charged once per logo even when lines carry different imprint sets', () => {
+    const lc = () => imprint({ method: 'embroidery', stitch_count: 5000, new_digitizing: true, location: 'left_chest' })
+    const sleeve = imprint({ method: 'embroidery', stitch_count: 3000, new_digitizing: true, location: 'right_sleeve' })
+    const b = priceQuote(quote([line({ M: 12 }, [lc()]), line({ L: 12 }, [lc(), sleeve])]), ctx())
+    expect(b.fees.find((f) => f.key === 'auto:digitizing')?.amount_cents).toBe(2 * 4000)
   })
   it('digitizing once per new embroidery design', () => {
     const e = () => imprint({ method: 'embroidery', stitch_count: 6000, new_digitizing: true, location: 'left_chest' })
@@ -306,6 +333,12 @@ describe('tax-exempt customers', () => {
   it('“charge tax anyway” charges it', () => {
     const b = priceQuote(quote([line({ M: 24 })], { ...noScreens, charge_tax_anyway: true }), exempt('2026-01-01'))
     expect(b.tax_cents).toBe(1728)
+  })
+  it('“charge tax anyway” has no effect once the certificate is valid again', () => {
+    const b = priceQuote(quote([line({ M: 24 })], { ...noScreens, charge_tax_anyway: true }), exempt('2027-01-01'))
+    expect(b.tax_cents).toBe(0)
+    expect(b.tax_exempt_applied).toBe(true)
+    expect(b.warnings).toEqual([])
   })
 })
 

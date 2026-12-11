@@ -70,6 +70,17 @@ export function validateBackup(file: string, maxSchemaVersion: number): { schema
   }
 }
 
+/**
+ * Validate a backup and copy it to `stagingFile`. Restore swaps in the staged copy, so the
+ * safety backup taken just before (which prunes the oldest backups) can't delete the file
+ * being restored. Returns the staged path.
+ */
+export function stageRestore(file: string, stagingFile: string, maxSchemaVersion: number): string {
+  validateBackup(file, maxSchemaVersion)
+  fs.copyFileSync(file, stagingFile)
+  return stagingFile
+}
+
 /** Replace the live DB file with a backup. The caller must have closed the live connection. */
 export function replaceDatabaseFile(backupFile: string, dbFile: string): void {
   const tmp = dbFile + '.restoring'

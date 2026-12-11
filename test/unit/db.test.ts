@@ -2,12 +2,13 @@ import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { migrate, MIGRATIONS, schemaVersion } from '../../src/main/db/migrate'
 import { seedIfEmpty } from '../../src/main/db/seed'
-import { allocateNumber, completeSetup, editableSettings, getSettings, saveSettings } from '../../src/main/db/repos/settings'
+import { allocateNumber, completeSetup, editableSettings, getSettings, saveSettings, setLogoPath } from '../../src/main/db/repos/settings'
 import { deleteContact, getCustomerDetail, listCustomers, listTags, saveContact, saveCustomer, setCustomerArchived } from '../../src/main/db/repos/customers'
 import { duplicateGarment, importGarments, listGarments, saveGarment, setGarmentArchived } from '../../src/main/db/repos/garments'
 import { duplicateMatrix, getRules, listFees, listInks, listMatrices, saveMatrix, saveRules } from '../../src/main/db/repos/pricing'
 import { globalSearch } from '../../src/main/db/repos/search'
 import type { CustomerInput, GarmentInput } from '../../src/shared/schemas'
+import { groupCsvRows, guessMapping } from '../../src/shared/csv-import'
 
 let db: Database.Database
 beforeEach(() => {
@@ -106,6 +107,11 @@ describe('settings and numbering', () => {
     expect(saveSettings(db, { ...s, quote_next_number: 2000 }).quote_next_number).toBe(2000)
     expect(db.transaction(() => allocateNumber(db, 'quote'))().number).toBe('Q-2000')
   })
+  it('saving a stale form does not undo a logo change', () => {
+    const stale = editableSettings(getSettings(db))
+    setLogoPath(db, 'attachments/logo/new.png')
+    expect(saveSettings(db, { ...stale, shop_name: 'Edited' }).logo_path).toBe('attachments/logo/new.png')
+  })
   it('validates fields', () => {
     const s = editableSettings(getSettings(db))
     expect(() => saveSettings(db, { ...s, email: 'nope' })).toThrow(/valid email/)
@@ -194,6 +200,15 @@ describe('garments', () => {
     expect(listGarments(db, { search: 'gildan hood' }).map((g) => g.style_number)).toEqual(['18500'])
     expect(listGarments(db, { search: 'sport grey 5000' }).map((g) => g.style_number)).toEqual(['5000'])
   })
+  it('searches color names, not the JSON keys of the colors column', () => {
+    const all = listGarments(db).length
+    expect(all).toBeGreaterThan(0)
+    for (const w of ['hex', 'name', 'true', 'is_dark', '#']) expect(listGarments(db, { search: w }), w).toHaveLength(0)
+    saveGarment(db, garment({ style_number: 'DH1', name: 'Blend Tee', colors: [{ name: 'Dark Heather', hex: '#3f4144', is_dark: true }] }))
+    // the seeded Bella+Canvas 3001 has a 'Dark Heather' color too
+    expect(listGarments(db, { search: 'dark' }).map((g) => g.style_number)).toEqual(['3001', 'DH1'])
+    expect(listGarments(db, { search: 'blend dark heather' }).map((g) => g.style_number)).toEqual(['DH1'])
+  })
   it('archives and restores', () => {
     const g = saveGarment(db, garment())
     setGarmentArchived(db, g.id, true)
@@ -213,6 +228,28 @@ describe('garments', () => {
     expect(merged.sizes).toEqual(['S', 'M', 'L', 'XL'])
     expect(merged.cost_base_cents).toBe(550)
     expect(merged.cost_2xl_cents).toBe(700) // zero in file keeps existing cost
+  })
+  it('a base-only price update keeps the existing upsize costs', () => {
+    saveGarment(db, garment({ cost_base_cents: 250, cost_2xl_cents: 425, cost_3xl_cents: 525, cost_4xl_plus_cents: 575 }))
+    const { garments } = groupCsvRows([{ Brand: 'Comfort Colors', Style: '1717', Name: 'Garment-Dyed Tee', Price: '2.75' }], { ...guessMapping(['Brand', 'Style', 'Name', 'Price']) })
+    expect(importGarments(db, garments, 'merge')).toEqual({ created: 0, updated: 1, skipped: 0 })
+    const g = listGarments(db, { search: '1717' })[0]
+    expect([g.cost_base_cents, g.cost_2xl_cents, g.cost_3xl_cents, g.cost_4xl_plus_cents]).toEqual([275, 425, 525, 575])
+  })
+  it('re-importing a CSV without style numbers matches on brand + name', () => {
+    const { garments } = groupCsvRows(
+      [
+        { Name: 'Shop Tote', Cost: '3.00' },
+        { Name: 'Plain Tee', Cost: '2.00' }
+      ],
+      guessMapping(['Name', 'Cost'])
+    )
+    expect(importGarments(db, garments, 'skip')).toEqual({ created: 2, updated: 0, skipped: 0 })
+    expect(importGarments(db, garments, 'skip')).toEqual({ created: 0, updated: 0, skipped: 2 })
+    expect(importGarments(db, [{ ...garments[0], name: 'shop tote', cost_base_cents: 350, costs_present: ['base'] }], 'merge')).toEqual({ created: 0, updated: 1, skipped: 0 })
+    const totes = listGarments(db, { search: 'tote' })
+    expect(totes).toHaveLength(1)
+    expect(totes[0].cost_base_cents).toBe(350)
   })
   it('import is all or nothing', () => {
     const before = listGarments(db).length

@@ -7,6 +7,7 @@ import { listGarments } from '../../src/main/db/repos/garments'
 import { getRules, saveRules } from '../../src/main/db/repos/pricing'
 import {
   approveQuote,
+  assertSendable,
   createQuote,
   declineQuote,
   duplicateQuote,
@@ -119,6 +120,19 @@ describe('statuses', () => {
     expect(() => markSent(db, q.id, TODAY)).toThrow(/customer/)
     saveQuote(db, { ...edit(q), customer_id: customerId }, TODAY)
     expect(() => markSent(db, q.id, TODAY)).toThrow(/quantities/)
+  })
+  it('refuses to send or approve a draft with blocking pricing warnings', () => {
+    const q = filledQuote()
+    const noMatrix = { ...edit(q), lines: q.lines.map((l) => ({ ...l, imprints: [newImprint({ method: 'transfer' })] })) }
+    saveQuote(db, noMatrix, TODAY)
+    expect(() => markSent(db, q.id, TODAY)).toThrow(/No price matrix for/)
+    expect(() => approveQuote(db, q.id, 'Dana', TODAY)).toThrow(/No price matrix for/)
+    expect(() => assertSendable(db, q.id, TODAY)).toThrow(/No price matrix for/)
+    expect(loadQuote(db, q.id).status).toBe('draft')
+    const m = db.prepare("SELECT id FROM pricing_matrices WHERE method = 'screen'").get() as { id: number }
+    db.prepare("UPDATE pricing_matrices SET above_max_rule = 'not_allowed' WHERE id = ?").run(m.id)
+    saveQuote(db, { ...edit(loadQuote(db, q.id)), lines: q.lines.map((l) => ({ ...l, imprints: [newImprint({ colors: 20, matrix_id: m.id })] })) }, TODAY)
+    expect(() => markSent(db, q.id, TODAY)).toThrow(/doesn’t allow more than/)
   })
 
   it('freezes prices once sent; drafts follow the current rules', () => {

@@ -9,7 +9,7 @@ import { openDatabase } from './db/connection'
 import { expireQuotes } from './db/repos/quotes'
 import { getSettings, setLastBackupAt } from './db/repos/settings'
 import { todayIso } from '@shared/dates'
-import { resolveInside } from './files/files'
+import { resolveAttachmentUrl } from './files/files'
 import { createHandlers, type MainContext } from './ipc/handlers'
 import { registerIpc } from './ipc/register'
 
@@ -138,10 +138,9 @@ if (!app.requestSingleInstanceLock()) {
 
     protocol.handle('inkwell-file', (req) => {
       try {
-        const u = new URL(req.url)
-        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '')
-        if (!rel.startsWith('attachments/')) return new Response('Not found', { status: 404 })
-        return net.fetch(pathToFileURL(resolveInside(userData, rel)).toString())
+        const full = resolveAttachmentUrl(userData, new URL(req.url).pathname)
+        if (!full) return new Response('Not found', { status: 404 })
+        return net.fetch(pathToFileURL(full).toString())
       } catch {
         return new Response('Not found', { status: 404 })
       }
@@ -156,8 +155,17 @@ if (!app.requestSingleInstanceLock()) {
       backupsDir,
       window: () => mainWindow,
       restartWithDatabase: (file) => {
+        // `file` is a staged copy (see restoreFrom); it is consumed here.
+        if (!fs.existsSync(file)) throw new Error('The backup file to restore is missing.')
         db.close()
-        replaceDatabaseFile(file, dbPath)
+        try {
+          replaceDatabaseFile(file, dbPath)
+        } catch (err) {
+          // keep the app usable on the current data
+          db = openDatabase(dbPath)
+          throw err
+        }
+        fs.rmSync(file, { force: true })
         app.relaunch()
         app.exit(0)
       }

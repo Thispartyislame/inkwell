@@ -24,6 +24,7 @@ import type {
   Settings,
   SettingsInput
 } from './schemas'
+import type { GarmentImportRow } from './csv-import'
 import type { CustomerDocument } from './documents'
 export type { ReportRange } from './reports'
 import type { DashboardSummary, PaymentsByMethodRow, ReportRange, SalesByCustomerRow, SalesPeriodRow, SalesTaxRow, WinRateReport } from './reports'
@@ -194,7 +195,7 @@ export interface Api {
     archive(id: number): Garment
     restore(id: number): Garment
     pickCsv(): { fileName: string; text: string } | null
-    importRows(rows: GarmentInput[], mode: 'merge' | 'skip'): ImportResult
+    importRows(rows: GarmentImportRow[], mode: 'merge' | 'skip'): ImportResult
   }
   pricing: {
     listMatrices(includeArchived: boolean): PricingMatrix[]

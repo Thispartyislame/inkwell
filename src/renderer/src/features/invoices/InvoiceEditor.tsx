@@ -304,7 +304,7 @@ function InvoiceEditor({ initial, onReload }: { initial: InvoiceDetail; onReload
         open={voiding}
         onOpenChange={setVoiding}
         title={`Void ${inv.number}?`}
-        description="The invoice stays in your records marked VOID and stops counting toward balances. If it came from a quote, the quote can be invoiced again."
+        description="The invoice stays in your records marked VOID and stops counting toward balances. If it came from a quote, deposits taken on the quote go back to it and the quote can be invoiced again."
         footer={
           <>
             <Button onClick={() => setVoiding(false)}>Cancel</Button>

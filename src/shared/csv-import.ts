@@ -76,8 +76,15 @@ function guessCategory(raw: string, name: string): GarmentInput['category'] {
   return 'other'
 }
 
+/**
+ * A garment built from CSV rows. `costs_present` lists the size groups that had a cost in the
+ * file; the other groups are filled down from the next smaller group, which suits a new garment
+ * but must not overwrite an existing garment's costs on a merge import.
+ */
+export type GarmentImportRow = GarmentInput & { costs_present?: SizeGroup[] }
+
 export interface CsvGroupResult {
-  garments: GarmentInput[]
+  garments: GarmentImportRow[]
   errors: { row: number; message: string }[]
 }
 
@@ -143,7 +150,7 @@ export function groupCsvRows(rows: Record<string, string>[], mapping: CsvMapping
     }
   })
 
-  const garments = [...groups.values()].map(({ g, colors, sizes, costs }) => {
+  const garments = [...groups.values()].map(({ g, colors, sizes, costs }): GarmentImportRow => {
     // A group with no cost of its own falls back to the next smaller group's cost.
     let prev = 0
     const filled: Record<SizeGroup, number> = { base: 0, '2xl': 0, '3xl': 0, '4xl_plus': 0 }
@@ -158,7 +165,8 @@ export function groupCsvRows(rows: Record<string, string>[], mapping: CsvMapping
       cost_base_cents: filled.base,
       cost_2xl_cents: filled['2xl'],
       cost_3xl_cents: filled['3xl'],
-      cost_4xl_plus_cents: filled['4xl_plus']
+      cost_4xl_plus_cents: filled['4xl_plus'],
+      costs_present: SIZE_GROUPS.filter((sg) => costs[sg] !== undefined)
     }
   })
   return { garments, errors }

@@ -110,15 +110,17 @@ export function ReportsPage() {
   const p = ps.find((x) => x.id === preset)
   const range: ReportRange = { from: p ? p.from : custom.from, to: p ? p.to : custom.to, by }
   const suffix = `${range.from} to ${range.to}`
+  // A half-typed or reversed custom range isn't sent; the notice below says why.
+  const rangeError = !range.from || !range.to ? 'Pick both dates.' : range.from > range.to ? 'The start date is after the end date.' : ''
   const q = <T,>(name: string, fn: (r: ReportRange) => Promise<T>) =>
-    useQuery({ queryKey: ['report', name, range], queryFn: () => fn(range), enabled: tab === name, staleTime: 0, retry: false })
+    useQuery({ queryKey: ['report', name, range], queryFn: () => fn(range), enabled: tab === name && !rangeError, staleTime: 0, retry: false })
   const sales = q('sales', api.reports.sales)
   const customers = q('customers', api.reports.byCustomer)
   const tax = q('tax', api.reports.salesTax)
   const payments = q('payments', api.reports.payments)
   const quotes = q('quotes', api.reports.winRate)
 
-  const error = [sales, customers, tax, payments, quotes].find((x) => x.error)?.error
+  const error = rangeError ? new Error(rangeError) : [sales, customers, tax, payments, quotes].find((x) => x.error)?.error
 
   return (
     <>
@@ -156,7 +158,7 @@ export function ReportsPage() {
 
         <Tabs.Content value="sales">
           {!sales.data ? (
-            <Loading />
+            sales.isError || rangeError ? null : <Loading />
           ) : (
             <Card title="Sales" actions={<ExportButton name={`Sales by ${by} ${suffix}`} csv={() => toCsv(['Period', 'Invoices', 'Net sales', 'Sales tax', 'Shipping', 'Total invoiced', 'Collected'], sales.data!.map((r) => [r.period, r.invoices, csvMoney(r.net_sales_cents), csvMoney(r.tax_cents), csvMoney(r.shipping_cents), csvMoney(r.total_cents), csvMoney(r.collected_cents)]))} />} bodyClassName="p-0">
               <ReportTable
@@ -170,7 +172,7 @@ export function ReportsPage() {
 
         <Tabs.Content value="customers">
           {!customers.data ? (
-            <Loading />
+            customers.isError || rangeError ? null : <Loading />
           ) : !customers.data.length ? (
             <EmptyState title="No invoiced sales in this range" />
           ) : (
@@ -186,7 +188,7 @@ export function ReportsPage() {
 
         <Tabs.Content value="tax">
           {!tax.data ? (
-            <Loading />
+            tax.isError || rangeError ? null : <Loading />
           ) : (
             <Card
               title="Sales tax"
@@ -207,7 +209,7 @@ export function ReportsPage() {
 
         <Tabs.Content value="payments">
           {!payments.data ? (
-            <Loading />
+            payments.isError || rangeError ? null : <Loading />
           ) : !payments.data.length ? (
             <EmptyState title="No payments received in this range" />
           ) : (
@@ -219,7 +221,7 @@ export function ReportsPage() {
 
         <Tabs.Content value="quotes">
           {!quotes.data ? (
-            <Loading />
+            quotes.isError || rangeError ? null : <Loading />
           ) : (
             <Card
               title="Quote win rate"

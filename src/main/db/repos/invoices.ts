@@ -212,6 +212,10 @@ export function saveInvoice(db: DB, input: InvoiceEdit, today: string): InvoiceD
     const cur = loadInvoice(db, e.id)
     if (!isInvoiceEditable(cur)) throw new UserError(`${cur.number} is ${cur.archived_at ? 'archived' : cur.status === 'void' ? 'void' : 'already sent'} and can’t be changed.`)
     checkCustomer(db, e.customer_id, e.contact_id)
+    if (e.customer_id !== cur.customer_id && paidOn(db, { invoice_id: e.id }) > 0) {
+      const from = customerSummary(db, cur.customer_id)?.display_name ?? 'the current customer'
+      throw new UserError(`This invoice has payments from ${from}. Void them or keep the customer.`)
+    }
     writeInvoice(db, e, invoicePricing(db, { ...cur, ...e }, today))
     const last = db.prepare(`SELECT action, created_at FROM activity_log WHERE entity_type = 'invoice' AND entity_id = ? ORDER BY id DESC LIMIT 1`).get(e.id) as
       | { action: string; created_at: string }
@@ -221,17 +225,30 @@ export function saveInvoice(db: DB, input: InvoiceEdit, today: string): InvoiceD
   return getInvoiceDetail(db, e.id, today)
 }
 
+function checkSendable(inv: InvoiceRecord) {
+  if (inv.status === 'void') throw new UserError(`${inv.number} is void`)
+  if (inv.archived_at) throw new UserError('Restore the invoice first')
+  if (!inv.customer_id) throw new UserError('Pick a customer first')
+}
+const nothingToBill = (b: QuoteBreakdown, inv: InvoiceEdit) => b.total_pieces === 0 && !inv.fees.length
+
+/** Throws the error markInvoiceSent would, without changing anything (checked before emailing). */
+export function assertInvoiceSendable(db: DB, id: number, today: string): void {
+  const inv = loadInvoice(db, id)
+  checkSendable(inv)
+  if (inv.sent_at) return
+  if (nothingToBill(priceInvoice(inv, invoicePricing(db, inv, today), inv.paid_cents), inv)) throw new UserError('Add something to bill first')
+}
+
 export function markInvoiceSent(db: DB, id: number, today: string): InvoiceRecord {
   return db.transaction(() => {
     const inv = loadInvoice(db, id)
-    if (inv.status === 'void') throw new UserError(`${inv.number} is void`)
-    if (inv.archived_at) throw new UserError('Restore the invoice first')
-    if (!inv.customer_id) throw new UserError('Pick a customer first')
+    checkSendable(inv)
     if (inv.sent_at) return inv
     {
       // Freeze the pricing it goes out with.
       const b = writeInvoice(db, inv, invoicePricing(db, inv, today))
-      if (b.total_pieces === 0 && !inv.fees.length) throw new UserError('Add something to bill first')
+      if (nothingToBill(b, inv)) throw new UserError('Add something to bill first')
     }
     db.prepare('UPDATE invoices SET sent_at = ?, updated_at = ? WHERE id = ?').run(now(), now(), id)
     recomputeInvoice(db, id)
@@ -244,11 +261,25 @@ export function voidInvoice(db: DB, id: number, reason: string): InvoiceRecord {
   return db.transaction(() => {
     const inv = loadInvoice(db, id)
     if (inv.status === 'void') return inv
+    // Deposits taken on the quote go back to it (keeping their receipt numbers), ready for the next invoice.
+    const returned = inv.source_quote_id
+      ? db.prepare('UPDATE payments SET invoice_id = NULL, updated_at = ? WHERE invoice_id = ? AND quote_id = ?').run(now(), id, inv.source_quote_id).changes
+      : 0
     if (paidOn(db, { invoice_id: id }) > 0) throw new UserError('This invoice has payments. Void or refund them first.')
+    if (returned) {
+      recomputeInvoice(db, id)
+      logActivity(db, 'quote', inv.source_quote_id!, 'deposits returned', { from_invoice: inv.number, count: returned })
+    }
     db.prepare(`UPDATE invoices SET status = 'void', voided_at = ?, void_reason = ?, balance_cents = 0, updated_at = ? WHERE id = ?`).run(now(), reason.trim().slice(0, 300), now(), id)
-    // The quote can be invoiced again.
-    if (inv.source_quote_id) db.prepare('UPDATE quotes SET converted_invoice_id = NULL WHERE id = ? AND converted_invoice_id = ?').run(inv.source_quote_id, id)
-    logActivity(db, 'invoice', id, 'voided', reason.trim() ? { reason: reason.trim() } : {})
+    // The quote can be invoiced again, at the stage the job had reached on the invoice.
+    if (inv.source_quote_id)
+      db.prepare(
+        `UPDATE quotes SET converted_invoice_id = NULL,
+           production_status = COALESCE((SELECT production_status FROM invoices WHERE id = @inv), production_status),
+           production_updated_at = COALESCE((SELECT production_updated_at FROM invoices WHERE id = @inv AND production_status IS NOT NULL), production_updated_at)
+         WHERE id = @quote AND converted_invoice_id = @inv`
+      ).run({ quote: inv.source_quote_id, inv: id })
+    logActivity(db, 'invoice', id, 'voided', { ...(reason.trim() ? { reason: reason.trim() } : {}), ...(returned ? { deposits_returned_to_quote: returned } : {}) })
     return loadInvoice(db, id)
   })()
 }
@@ -268,7 +299,9 @@ export function repriceInvoice(db: DB, id: number, today: string): InvoiceRecord
 
 export function setInvoiceArchived(db: DB, id: number, archived: boolean): InvoiceRecord {
   return db.transaction(() => {
-    loadInvoice(db, id)
+    const inv = loadInvoice(db, id)
+    if (archived && !inv.archived_at && (inv.status === 'sent' || inv.status === 'partially_paid') && inv.balance_cents > 0)
+      throw new UserError(`${inv.number} still has a balance due. Collect or void it first.`)
     db.prepare('UPDATE invoices SET archived_at = ?, updated_at = ? WHERE id = ?').run(archived ? now() : null, now(), id)
     logActivity(db, 'invoice', id, archived ? 'archived' : 'restored')
     return loadInvoice(db, id)

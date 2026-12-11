@@ -196,10 +196,14 @@ export function createSeparationHandlers(ctx: MainContext): Pick<ApiImpl, 'separ
             const t = path.join(tmp, `${base}_preview.png`)
             fs.writeFileSync(t, Buffer.from(data.thumbnail, 'base64'))
             const stored = storeFile(ctx.userData, t, owner ? `${owner.type}s/${owner.id}` : 'separations')
-            thumbId = addAttachment(db(), { owner_type: owner?.type ?? 'separation', owner_id: owner?.id ?? id, kind: 'film', caption: `Separation preview: ${job.name}`, ...stored }).id
+            // A composite proof, not a film: kept apart so it can't be mistaken for one.
+            thumbId = addAttachment(db(), { owner_type: owner?.type ?? 'separation', owner_id: owner?.id ?? id, kind: 'proof', caption: `Separation preview: ${job.name}`, ...stored }).id
           }
           if (owner) logActivity(db(), owner.type, owner.id, 'films exported', { job: job.name, screens: data.pages.length })
-          return { path: outPath, job: seps.setSeparationOutput(db(), id, { pdf_path: outPath, attachment_id: attachmentId, thumbnail_id: thumbId }) }
+          // The films and preview this export replaces are removed so only current films remain.
+          const done = seps.setSeparationOutput(db(), id, { pdf_path: outPath, attachment_id: attachmentId, thumbnail_id: thumbId })
+          for (const f of done.files) removeStoredFile(ctx.userData, f)
+          return { path: outPath, job: done.job }
         } finally {
           fs.rmSync(tmp, { recursive: true, force: true })
         }

@@ -146,7 +146,7 @@ describe('dashboard', () => {
     expect(d.expiring.items.map((x) => x.number)).toEqual([q1.number])
     expect(d.outstanding).toMatchObject({ count: 2, total_cents: 20000 + 22300 })
     expect(d.overdue.items.map((x) => x.number)).toEqual(['INV-1001', 'INV-1002'])
-    expect(d.sales).toEqual({ this_month_cents: 22300, last_month_cents: 22300, collected_this_month_cents: 4084, collected_last_month_cents: 0 })
+    expect(d.sales).toEqual({ this_month_cents: 22300, last_month_cents: 22300, last_month_to_date_cents: 22300, collected_this_month_cents: 4084, collected_last_month_cents: 0, collected_last_month_to_date_cents: 0 })
   })
 })
 
@@ -202,5 +202,67 @@ describe('csv', () => {
     expect(csvMoney(123456)).toBe('1234.56')
     expect(csvMoney(-5)).toBe('-0.05')
     expect(toCsv(['A', 'B'], [[1, 'x,y']])).toBe('A,B\r\n1,"x,y"\r\n')
+  })
+})
+
+describe('operations section review fixes', () => {
+  const depositPay = (quote_id: number, amount_cents: number): PaymentInput => ({ invoice_id: null, quote_id, received_on: '2026-11-02', amount_cents, method: 'check', check_number: '', reference: '', note: '', is_deposit: true })
+
+  it('operations-1: a converted quote with a deposit is in no report or dashboard total until sent', () => {
+    const q = quote(taxable, '2026-11-01')
+    approveQuote(db, q.id, '', '2026-11-02')
+    recordPayment(db, depositPay(q.id, 5000))
+    const inv = convertQuote(db, q.id, '2026-11-03')
+    const all = ['2026-01-01', '2026-12-31'] as const
+    expect(salesByPeriod(db, ...all).reduce((t, r) => t + r.invoices, 0)).toBe(0)
+    expect(salesByCustomer(db, ...all)).toEqual([])
+    expect(salesTax(db, ...all).reduce((t, r) => t + r.invoices, 0)).toBe(0)
+    expect(dashboard(db, '2026-12-20')).toMatchObject({ outstanding: { count: 0 }, overdue: { count: 0 }, sales: { this_month_cents: 0 } })
+    markInvoiceSent(db, inv.id, '2026-11-03')
+    expect(salesByPeriod(db, ...all).reduce((t, r) => t + r.invoices, 0)).toBe(1)
+    expect(dashboard(db, '2026-12-20')).toMatchObject({ outstanding: { count: 1 }, overdue: { count: 1 } })
+  })
+
+  it('operations-2: an approved quote cannot be taken off the board by clearing its stage', () => {
+    const q = quote(taxable, '2026-11-01')
+    approveQuote(db, q.id, '', '2026-11-02')
+    expect(() => setProductionStatus(db, { kind: 'quote', id: q.id }, null)).toThrow(/stays on the production board/)
+    expect(boardJobs(db).map((j) => j.status)).toEqual(['awaiting_art'])
+    // invoices can still be taken off
+    const inv = convertQuote(db, q.id, '2026-11-03')
+    setProductionStatus(db, { kind: 'invoice', id: inv.id }, null)
+    expect(boardJobs(db)).toEqual([])
+  })
+
+  it('operations-3: voiding an invoice hands its production stage back to the quote', () => {
+    const q = quote(taxable, '2026-11-01')
+    approveQuote(db, q.id, '', '2026-11-02')
+    const inv = convertQuote(db, q.id, '2026-11-03')
+    setProductionStatus(db, { kind: 'invoice', id: inv.id }, 'in_production')
+    voidInvoice(db, inv.id, 'reissue')
+    expect(boardJobs(db).map((j) => [j.kind, j.number, j.status])).toEqual([['quote', q.number, 'in_production']])
+    const again = convertQuote(db, q.id, '2026-11-04')
+    expect(boardJobs(db).map((j) => [j.kind, j.number, j.status])).toEqual([['invoice', again.number, 'in_production']])
+  })
+
+  it('operations-4: csv cells that would run as formulas are neutralised', () => {
+    expect(csvCell('=HYPERLINK("http://x","y")')).toBe(`"'=HYPERLINK(""http://x"",""y"")"`)
+    expect(csvCell('+1')).toBe("'+1")
+    expect(csvCell('-2+3')).toBe("'-2+3")
+    expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)")
+    expect(csvCell('\tx')).toBe("'\tx")
+    expect(csvCell(csvMoney(-1250))).toBe('-12.50')
+    expect(csvCell(-5)).toBe('-5')
+    expect(csvCell('Tee - black')).toBe('Tee - black')
+  })
+
+  it('operations-6: the dashboard compares this month with last month to the same day', () => {
+    invoice(taxable, '2026-11-05')
+    invoice(taxable, '2026-11-25')
+    invoice(taxable, '2026-12-03')
+    const s = dashboard(db, '2026-12-11').sales
+    expect(s).toMatchObject({ this_month_cents: 22300, last_month_to_date_cents: 22300, last_month_cents: 44600 })
+    // a 31st compares with the whole of a 30-day month
+    expect(dashboard(db, '2026-12-31').sales.last_month_to_date_cents).toBe(44600)
   })
 })

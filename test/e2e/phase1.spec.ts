@@ -119,6 +119,24 @@ test('price garments by target margin', async () => {
   await expect(win.getByRole('row', { name: /Gildan 5000/ })).toContainText('40.05%')
 })
 
+test('changing the logo keeps unsaved settings edits', async () => {
+  await nav('Settings')
+  await win.getByLabel('Shop name').fill('Edited Print Co')
+  const logo = path.join(__dirname, '../../resources/icon.png')
+  await app.evaluate(({ dialog }, f) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [f] })) as typeof dialog.showOpenDialog
+  }, logo)
+  await win.getByRole('button', { name: /Upload logo|Change logo/ }).click()
+  // the logo is served through inkwell-file://
+  await expect(win.getByRole('img', { name: 'Logo' })).toBeVisible()
+  await expect.poll(() => win.getByRole('img', { name: 'Logo' }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+  await expect(win.getByLabel('Shop name')).toHaveValue('Edited Print Co')
+  await win.getByRole('button', { name: 'Save changes' }).click()
+  await expect(win.getByText('Settings saved')).toBeVisible()
+  await expect(win.getByRole('img', { name: 'Logo' })).toBeVisible()
+  await expect(win.getByLabel('Shop name')).toHaveValue('Edited Print Co')
+})
+
 test('settings validation and backup', async () => {
   await nav('Settings')
   await win.getByRole('tab', { name: 'Backups' }).click()

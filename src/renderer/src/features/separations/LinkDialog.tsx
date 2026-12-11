@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { imprintSummary } from '@shared/pricing/engine'
 import { garmentTitle, toImprintInput, type QuoteLine } from '@shared/quote'
-import type { SeparationJob } from '@shared/separations/job'
+import { linkTargets, type SeparationJob } from '@shared/separations/job'
 import { useToast } from '../../components/toast'
 import { Button, Dialog, Field, Loading, Notice, Select } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -13,11 +13,8 @@ export function LinkDialog({ job, onClose, onLinked }: { job: SeparationJob; onC
   const docs = useQuery({
     queryKey: ['link-targets'],
     queryFn: async () => {
-      const [quotes, invoices] = await Promise.all([api.quotes.list({ status: 'draft' }), api.invoices.list({})])
-      return [
-        ...quotes.map((q) => ({ value: `quote:${q.id}`, label: `${q.number} · ${q.customer_name || 'No customer'}${q.job_name ? ` · ${q.job_name}` : ''}` })),
-        ...invoices.filter((i) => i.status !== 'void').map((i) => ({ value: `invoice:${i.id}`, label: `${i.number} · ${i.customer_name || 'No customer'}${i.job_name ? ` · ${i.job_name}` : ''}` }))
-      ]
+      const [quotes, invoices] = await Promise.all([api.quotes.list({ status: 'draft' }), api.invoices.list({ status: 'draft' })])
+      return linkTargets(quotes, invoices)
     },
     gcTime: 0
   })

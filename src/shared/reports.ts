@@ -72,7 +72,15 @@ export interface DashboardSummary {
   expiring: { count: number; total_cents: Cents; items: DashboardItem[] }
   outstanding: { count: number; total_cents: Cents; items: DashboardItem[] }
   overdue: { count: number; total_cents: Cents; items: DashboardItem[] }
-  sales: { this_month_cents: Cents; last_month_cents: Cents; collected_this_month_cents: Cents; collected_last_month_cents: Cents }
+  /** last_month_* is the whole of last month; *_to_date is last month up to the same day of the month, for a like-for-like change. */
+  sales: {
+    this_month_cents: Cents
+    last_month_cents: Cents
+    last_month_to_date_cents: Cents
+    collected_this_month_cents: Cents
+    collected_last_month_cents: Cents
+    collected_last_month_to_date_cents: Cents
+  }
   in_hands: Array<{ kind: 'quote' | 'invoice'; id: number; number: string; customer: string; job_name: string; in_hands_on: string; production_status: string | null }>
 }
 

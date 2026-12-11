@@ -44,6 +44,21 @@ export function paidOn(db: DB, target: { invoice_id?: number; quote_id?: number 
   return (row as { s: number }).s
 }
 
+/**
+ * Paid to date as of this payment (for its receipt): live payments on the same invoice or quote
+ * received up to and including it. A voided payment counts itself, showing the figures it had.
+ */
+export function paidAsOf(db: DB, p: Pick<Payment, 'id' | 'invoice_id' | 'quote_id' | 'received_on' | 'amount_cents' | 'voided_at'>): number {
+  const target = p.invoice_id ? 'invoice_id = @t' : 'quote_id = @t AND invoice_id IS NULL'
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount_cents), 0) AS s FROM payments
+       WHERE ${target} AND voided_at IS NULL AND id <> @id AND (received_on < @on OR (received_on = @on AND id < @id))`
+    )
+    .get({ t: p.invoice_id ?? p.quote_id, id: p.id, on: p.received_on }) as { s: number }
+  return row.s + p.amount_cents
+}
+
 /** Recalculate an invoice's paid amount, balance and status from its payments. */
 export function recomputeInvoice(db: DB, invoiceId: number): void {
   const inv = db.prepare('SELECT status, total_cents, sent_at, paid_at FROM invoices WHERE id = ?').get(invoiceId) as

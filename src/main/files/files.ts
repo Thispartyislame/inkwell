@@ -53,3 +53,26 @@ export function removeStoredFile(userData: string, rel: string | null): void {
     // a missing file is fine
   }
 }
+
+/**
+ * Map the pathname of an inkwell-file:// URL to a file under userData/attachments, or null.
+ * Decodes first, then rejects any '.'/'..' segment and resolves inside the attachments folder,
+ * so an encoded '..' (e.g. 'attachments/..%2finkwell.db') can't reach the database or backups.
+ */
+export function resolveAttachmentUrl(userData: string, pathname: string): string | null {
+  let rel: string
+  try {
+    rel = decodeURIComponent(pathname).replace(/^\/+/, '')
+  } catch {
+    return null
+  }
+  if (!rel.startsWith('attachments/') || rel.includes('\0')) return null
+  const parts = rel.split(/[\\/]/)
+  if (parts.some((p) => p === '..' || p === '.')) return null
+  try {
+    const full = resolveInside(path.join(userData, 'attachments'), rel.slice('attachments/'.length))
+    return full === path.resolve(userData, 'attachments') ? null : full
+  } catch {
+    return null
+  }
+}

@@ -131,10 +131,13 @@ function toneAt(shapes: Shape[], p: paper.Point): number | null {
     }
     t = Math.max(0, Math.min(1, t))
     const stops = g.stops
-    let a = stops[0]
-    let b = stops[stops.length - 1]
-    for (let k = 0; k < stops.length - 1; k++) if (t >= stops[k].offset && t <= stops[k + 1].offset) [a, b] = [stops[k], stops[k + 1]]
-    const f = b.offset > a.offset ? (t - a.offset) / (b.offset - a.offset) : 0
+    const first = stops[0]
+    const last = stops[stops.length - 1]
+    // Before the first stop and after the last, the end colors carry on (SVG/PDF pad).
+    let a = t <= first.offset ? first : last
+    let b = a
+    for (let k = 0; k < stops.length - 1; k++) if (t > first.offset && t < last.offset && t >= stops[k].offset && t <= stops[k + 1].offset) [a, b] = [stops[k], stops[k + 1]]
+    const f = b.offset > a.offset ? Math.max(0, Math.min(1, (t - a.offset) / (b.offset - a.offset))) : 0
     const ca = hexToRgb(a.hex)
     const cb = hexToRgb(b.hex)
     const hex = rgbToHex({ r: ca.r + (cb.r - ca.r) * f, g: ca.g + (cb.g - ca.g) * f, b: ca.b + (cb.b - ca.b) * f })
@@ -173,14 +176,25 @@ export function halftone(scope: paper.PaperScope, region: Region, shapes: Shape[
       const r = Math.min(cell * 0.72, Math.sqrt((Math.min(cov, 1) * cell * cell) / Math.PI))
       const rx = hs.shape === 'ellipse' ? r * 1.25 : r
       const ry = hs.shape === 'ellipse' ? r * 0.8 : r
-      // a closed ellipse as two arcs, clockwise
-      parts.push(`M${(x - rx).toFixed(2)} ${y.toFixed(2)}a${rx.toFixed(2)} ${ry.toFixed(2)} 0 1 0 ${(2 * rx).toFixed(2)} 0a${rx.toFixed(2)} ${ry.toFixed(2)} 0 1 0 ${(-2 * rx).toFixed(2)} 0z`)
+      // A closed ellipse as two arcs, clockwise on screen (sweep 1), the same way solid outlines
+      // run (see solidData), so under nonzero fill a dot overlapping a solid adds to it.
+      parts.push(`M${(x - rx).toFixed(2)} ${y.toFixed(2)}a${rx.toFixed(2)} ${ry.toFixed(2)} 0 1 1 ${(2 * rx).toFixed(2)} 0a${rx.toFixed(2)} ${ry.toFixed(2)} 0 1 1 ${(-2 * rx).toFixed(2)} 0z`)
     }
   }
   return { d: parts.join(''), dots, truncated: false }
 }
 
-const pathData = (r: Region | undefined) => (r && areaOf(r) > 0 ? r.pathData : '')
+/**
+ * Path data for a solid region, with outer contours clockwise and holes counter-clockwise, so it
+ * fills correctly under the nonzero rule and halftone dots (also clockwise) only ever add to it.
+ * A shape copied straight from the art keeps the direction it was drawn in, so fix it here.
+ */
+function solidData(r: Region | undefined): string {
+  if (!r || areaOf(r) <= 0) return ''
+  const c = r.clone({ insert: false }) as Region
+  c.reorient(c.fillRule !== 'evenodd', true)
+  return c.pathData
+}
 
 export interface PlateResult {
   plates: Plate[]
@@ -202,6 +216,7 @@ export function buildPlates(art: Art, s: SeparationSettings): PlateResult {
 
   const plates: Plate[] = []
   let firstInkSeen = false
+  const toneDots = new Map<string, string>()
   for (const key of order) {
     const solid = reg.get(key)
     const tone = reg.get(`${key}#tone`)
@@ -211,12 +226,13 @@ export function buildPlates(art: Art, s: SeparationSettings): PlateResult {
     let solidOut = solid
     if (solid && firstInkSeen && s.trap_pt > 0) solidOut = offsetRegion(solid, s.trap_pt)
     firstInkSeen = true
-    let d = pathData(solidOut)
+    let d = solidData(solidOut)
     if (tone && areaOf(tone)) {
       const toneShapes = art.shapes.filter((sh) => resolve(sh) === key && sh.tone !== 'solid')
       const h = halftone(art.scope, tone, toneShapes, s.halftone)
       if (h.truncated) warnings.push(`${ink.name}: halftone stopped at ${MAX_DOTS.toLocaleString()} dots; lower the LPI or reduce the gradient area.`)
       d += h.d
+      toneDots.set(key, h.d)
     }
     plates.push({ key, kind: 'ink', name: ink.name, pms: ink.pms, hex: ink.hex, d, area: areaOf(solidOut) + areaOf(tone), halftone: !!areaOf(tone), overprint: s.overprint.includes(key) })
   }
@@ -230,17 +246,24 @@ export function buildPlates(art: Art, s: SeparationSettings): PlateResult {
   }
 
   if (s.underbase.enabled) {
-    // White under everything that prints, choked so it doesn't peek out at the edges.
+    // White under every solid that prints, choked so it doesn't peek out at the edges. Under a
+    // halftone (gradient/tint) the white is the same dots as the ink, so the tone fades into the
+    // shirt instead of ending in a white block.
     let base: Region | undefined
+    let dots = ''
+    let toneArea = 0
     for (const [k, r] of reg) {
       const key = k.replace(/#tone$/, '')
       if (s.underbase.exclude.includes(key) || !areaOf(r)) continue
-      base = unite(base, r)
+      if (k === key) base = unite(base, r)
+      else if (toneDots.has(key)) {
+        dots += toneDots.get(key)
+        toneArea += areaOf(r)
+      }
     }
-    if (base) {
-      const choked = offsetRegion(base, -Math.abs(s.underbase.choke_pt))
-      if (areaOf(choked) > 0) plates.unshift({ key: 'underbase', kind: 'underbase', name: 'Underbase white', pms: '', hex: '#f4f4f4', d: pathData(choked), area: areaOf(choked), halftone: false, overprint: false })
-    }
+    const choked = base ? offsetRegion(base, -Math.abs(s.underbase.choke_pt)) : undefined
+    const solidArea = areaOf(choked)
+    if (solidArea > 0 || dots) plates.unshift({ key: 'underbase', kind: 'underbase', name: 'Underbase white', pms: '', hex: '#f4f4f4', d: solidData(choked) + dots, area: solidArea + toneArea, halftone: !!dots, overprint: false })
   }
   if (!plates.length) warnings.push('Nothing left to print: every color is dropped or merged away.')
   return { plates, warnings }

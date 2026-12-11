@@ -103,6 +103,14 @@ test('reports', async () => {
   await expect(win.getByRole('row', { name: /Cash 1 \$100\.00/ })).toBeVisible()
   await win.getByRole('tab', { name: 'Quote win rate' }).click()
   await expect(win.getByText('100%')).toBeVisible()
+  // operations-5: a reversed custom range shows the error, not an endless spinner
+  await win.getByRole('tab', { name: 'Sales by month' }).click()
+  await win.getByLabel('Date range').selectOption('custom')
+  await win.getByRole('textbox', { name: 'From' }).fill('2026-12-31')
+  await win.getByRole('textbox', { name: 'To', exact: true }).fill('2026-01-01')
+  await expect(win.getByText('The start date is after the end date.')).toBeVisible()
+  await expect(win.locator('main .animate-spin')).toHaveCount(0)
+  await win.getByLabel('Date range').selectOption('this_month')
 })
 
 test('command palette and Ctrl+P', async () => {

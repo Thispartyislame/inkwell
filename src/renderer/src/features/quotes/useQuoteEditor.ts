@@ -30,7 +30,7 @@ export function useDocEditor<E extends PricedDoc, D extends { pricing: FrozenPri
   const [edit, setEditState] = useState<E>(() => cfg.toEdit(initial))
   const [save, setSave] = useState<SaveState>({ kind: 'saved' })
   const latest = useRef(edit)
-  const inFlight = useRef<Promise<void> | null>(null)
+  const inFlight = useRef<Promise<boolean> | null>(null)
   const pending = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cfgRef = useRef(cfg)
@@ -45,7 +45,8 @@ export function useDocEditor<E extends PricedDoc, D extends { pricing: FrozenPri
     }
   }, [edit, detail])
 
-  const flush = useCallback(async (): Promise<void> => {
+  /** Saves now. Resolves true only when the latest edit is saved (false: invalid or the save failed). */
+  const flush = useCallback(async (): Promise<boolean> => {
     if (timer.current) {
       clearTimeout(timer.current)
       timer.current = null
@@ -59,14 +60,16 @@ export function useDocEditor<E extends PricedDoc, D extends { pricing: FrozenPri
     if (!check.success) {
       const [field, message] = Object.entries(fieldErrors(check.error))[0] ?? ['', 'Invalid']
       setSave({ kind: 'error', message: `${message}${field ? ` (${field.replace(/\./g, ' › ')})` : ''}` })
-      return
+      return false
     }
     setSave({ kind: 'saving' })
     inFlight.current = (async () => {
+      let ok = false
       try {
         const d = await cfgRef.current.save(doc)
         setDetail(d)
         setSave(latest.current === doc ? { kind: 'saved' } : { kind: 'dirty' })
+        ok = true
       } catch (e) {
         setSave({ kind: 'error', message: errorMessage(e) })
       } finally {
@@ -74,8 +77,9 @@ export function useDocEditor<E extends PricedDoc, D extends { pricing: FrozenPri
       }
       if (pending.current || latest.current !== doc) {
         pending.current = false
-        if (latest.current !== doc) await flush()
+        if (latest.current !== doc) ok = await flush()
       }
+      return ok
     })()
     return inFlight.current
   }, [])

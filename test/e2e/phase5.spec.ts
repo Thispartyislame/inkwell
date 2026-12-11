@@ -53,7 +53,7 @@ test.afterAll(async () => {
 
 test('open artwork and see its colors', async () => {
   await nav('Separations')
-  await expect(win.getByRole('heading', { name: 'Separations' })).toBeVisible()
+  await expect(win.getByRole('heading', { name: 'Separations', exact: true })).toBeVisible()
   // the picker is answered with outDir; open the fixture through the drop path instead
   const id = await win.evaluate(async (file) => {
     const r = await (globalThis as unknown as { rawApi: Record<string, Record<string, (...x: unknown[]) => Promise<{ ok: boolean; data?: { id: number } }>>> }).rawApi.separations.fromFile([file])

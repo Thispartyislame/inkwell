@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import fs from 'node:fs'
 import path from 'node:path'
+import type paper from 'paper'
 import { describe, expect, it } from 'vitest'
 import { lengthToPt, loadSvgArt } from '../../src/shared/separations/art'
 import { deltaE } from '../../src/shared/separations/color'
@@ -220,5 +221,78 @@ describe('garment changes', () => {
     expect(black.underbase.enabled).toBe(true)
     expect(black.trap_pt).toBe(0.5)
     expect(withGarment(black, colors, '#ffffff').dropped).toEqual(['#ffffff'])
+  })
+})
+
+describe('halftone plates (review fixes)', () => {
+  const NO_UB = { enabled: false, choke_pt: 0, exclude: [], highlight_white: false }
+  /** Dots as [cx, cy, r] from a plate's path data. */
+  const dotsOf = (d: string) => [...d.matchAll(/M(-?[\d.]+) (-?[\d.]+)a([\d.]+) ([\d.]+)/g)].map((m) => [Number(m[1]) + Number(m[3]), Number(m[2]), Number(m[3])] as const)
+  const parsed = new Map<string, paper.CompoundPath>()
+  const fills = (art: ReturnType<typeof loadSvgArt>, d: string, x: number, y: number) => {
+    art.scope.activate()
+    let p = parsed.get(d)
+    if (!p) {
+      p = new art.scope.CompoundPath(d)
+      p.fillRule = 'nonzero'
+      parsed.set(d, p)
+    }
+    return p.contains(new art.scope.Point(x, y))
+  }
+  const solidAndTint = `<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="1in" viewBox="0 0 144 72">
+    <rect x="0" y="0" width="72" height="72" fill="#ff0000"/>
+    <rect x="72" y="0" width="72" height="72" fill="#ff0000" fill-opacity="0.5"/>
+  </svg>`
+
+  it('edge dots never cut holes in a solid of the same ink', () => {
+    const art = loadSvgArt(solidAndTint)
+    const tint = detectColors(art).find((c) => c.tone === 'tint')!
+    const s = settings(art, { merge: { [tint.key]: '#ff0000' }, order: ['#ff0000'], underbase: NO_UB })
+    const [plate] = buildPlates(art, s).plates
+    const edge = dotsOf(plate.d).filter(([cx, , r]) => cx - r < 72 && cx > 72)
+    expect(edge.length).toBeGreaterThan(5)
+    for (const [cx, cy, r] of edge) {
+      const x = (Math.max(cx - r, 70) + 72) / 2
+      expect(fills(art, plate.d, x, cy)).toBe(true)
+    }
+    // and with trap the spread solid still fills under the dots
+    const trapped = buildPlates(art, { ...s, trap_pt: 1 }).plates[0]
+    for (const [cx, cy] of dotsOf(trapped.d).filter(([cx, , r]) => cx - r < 73)) expect(fills(art, trapped.d, cx, cy)).toBe(true)
+  })
+
+  it('the underbase under a halftone is dots too, not a solid block', () => {
+    const art = loadSvgArt(solidAndTint)
+    const s = defaultSettings(art, detectColors(art), '#111111')
+    expect(s.underbase.enabled).toBe(true)
+    const { plates } = buildPlates(art, { ...s, underbase: { ...s.underbase, choke_pt: 0 } })
+    const ub = plates[0]
+    expect(ub.kind).toBe('underbase')
+    expect(ub.halftone).toBe(true)
+    // the solid half is under-based solid
+    expect(fills(art, ub.d, 36, 36)).toBe(true)
+    // in the tint half, between dots, there is no white
+    const tintPlate = plates.find((p) => p.halftone && p.kind === 'ink')!
+    const cell = 72 / s.halftone.lpi
+    const rad = (s.halftone.angle * Math.PI) / 180
+    const [cx, cy] = dotsOf(tintPlate.d).find(([x, y]) => x > 100 && x < 120 && y > 30 && y < 40)!
+    const gx = cx + (cell / 2) * Math.cos(rad) - (cell / 2) * Math.sin(rad)
+    const gy = cy + (cell / 2) * Math.sin(rad) + (cell / 2) * Math.cos(rad)
+    expect(fills(art, ub.d, gx, gy)).toBe(false)
+    // but each ink dot has white under it
+    expect(fills(art, ub.d, cx, cy)).toBe(true)
+  })
+
+  it('pads a gradient with its end colors when stops are inset', () => {
+    const art = loadSvgArt(`<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="1in" viewBox="0 0 144 72">
+      <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="144" y2="0"><stop offset="0.25" stop-color="#808080"/><stop offset="0.75" stop-color="#000000"/></linearGradient></defs>
+      <rect x="0" y="0" width="144" height="72" fill="url(#g)"/>
+    </svg>`)
+    const [plate] = buildPlates(art, { ...defaultSettings(art, detectColors(art), '#ffffff'), underbase: NO_UB }).plates
+    const dots = dotsOf(plate.d)
+    const avg = (xs: (readonly [number, number, number])[]) => xs.reduce((t, d) => t + d[2], 0) / xs.length
+    const start = dots.filter(([x]) => x < 20)
+    const atStop = dots.filter(([x]) => x > 33 && x < 37)
+    expect(start.length).toBeGreaterThan(50)
+    near(avg(start), avg(atStop), 0.03)
   })
 })
