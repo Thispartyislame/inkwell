@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PricingRulesInput } from '../schemas'
 import { designKey, imprintSummary, priceQuote } from './engine'
-import type { FeeInput, ImprintInput, LineInput, MatrixForPricing, PricingContext, QuotePricingInput } from './types'
+import type { FeeInput, ImprintInput, ItemInput, LineInput, MatrixForPricing, PricingContext, QuotePricingInput } from './types'
 
 // ---------- fixtures ----------
 const rules: PricingRulesInput = {
@@ -96,6 +96,7 @@ const line = (sizes: Record<string, number>, imprints: ImprintInput[] = [imprint
 })
 const quote = (lines: LineInput[], over: Partial<QuotePricingInput> = {}): QuotePricingInput => ({
   lines,
+  items: [],
   fees: [],
   disabled_auto_fees: [],
   discount_mode: 'percent',
@@ -402,5 +403,77 @@ describe('imprintSummary', () => {
     expect(imprintSummary(imprint({ colors: 3, underbase: true }))).toBe('Front – 3 colors + underbase')
     expect(imprintSummary(imprint({ location: 'left_chest', method: 'embroidery', stitch_count: 6500 }))).toBe('Left chest – embroidery, 6,500 stitches')
     expect(imprintSummary(imprint({ location: 'custom', location_custom: 'Hood', colors: 1, specialty: ['puff'] }))).toBe('Hood – 1 color (puff)')
+  })
+})
+
+describe('product / item lines', () => {
+  const item = (over: Partial<ItemInput> = {}): ItemInput => ({ uid: `x${++uid}`, qty: 1, unit_price_cents: 15000, unit_cost_cents: null, taxable: true, ...over })
+
+  it('an item-only document: qty × price, taxed, deposit, no automatic fees or warnings', () => {
+    const b = priceQuote(quote([], { items: [item()] }), ctx()) // Custom pedal art, 1 × $150.00
+    expect(b.items).toEqual([{ uid: expect.any(String), qty: 1, unit_cents: 15000, total_cents: 15000, cost_cents: null, margin_bp: null, taxable: true }])
+    expect(b).toMatchObject({ total_pieces: 0, item_qty: 1, garments_subtotal_cents: 0, products_subtotal_cents: 15000, items_subtotal_cents: 15000, subtotal_cents: 15000, tax_cents: 1200, total_cents: 16200, deposit_cents: 8100 })
+    expect(b.fees).toEqual([])
+    expect(b.warnings).toEqual([])
+  })
+
+  it('respects taxable per item', () => {
+    const b = priceQuote(quote([], { items: [item({ qty: 2, unit_price_cents: 1000 }), item({ unit_price_cents: 5000, taxable: false })] }), ctx())
+    expect(b.subtotal_cents).toBe(7000)
+    expect(b.taxable_cents).toBe(2000)
+    expect(b.tax_cents).toBe(160)
+    expect(b.total_cents).toBe(7160)
+  })
+
+  it('discounts spread over items and lower the taxable share in proportion', () => {
+    const b = priceQuote(quote([], { items: [item({ qty: 2, unit_price_cents: 1000 }), item({ unit_price_cents: 5000, taxable: false })], discount_mode: 'percent', discount_value: 1000 }), ctx())
+    expect(b.discount_cents).toBe(700)
+    expect(b.taxable_cents).toBe(1800)
+    expect(b.tax_cents).toBe(144)
+    expect(b.total_cents).toBe(6300 + 144)
+  })
+
+  it('a flat discount and rush apply to items too', () => {
+    const b = priceQuote(quote([], { items: [item({ qty: 10, unit_price_cents: 1000 })], discount_mode: 'flat', discount_value: 2000, rush: true }), ctx())
+    expect(b.discount_cents).toBe(2000)
+    expect(b.rush_cents).toBe(2000) // 25% of 8,000
+    expect(b.tax_cents).toBe(800) // 8% of 10,000
+    expect(b.total_cents).toBe(8000 + 2000 + 800)
+  })
+
+  it('no tax for an exempt customer', () => {
+    const b = priceQuote(quote([], { items: [item()] }), ctx({ customer: { tax_exempt: true, exempt_cert_expires_on: null, pricing_matrix_id: null } }))
+    expect(b.tax_cents).toBe(0)
+    expect(b.tax_exempt_applied).toBe(true)
+    expect(b.total_cents).toBe(15000)
+  })
+
+  it('adds to garment lines; minimums and per-piece fees count garment pieces only', () => {
+    const b = priceQuote(quote([line({ M: 6 })], { items: [item({ qty: 100, unit_price_cents: 300 })], fees: [fee({ basis: 'per_piece', amount_cents: 50 })], ...noScreens }), ctx())
+    expect(b.total_pieces).toBe(6)
+    expect(b.item_qty).toBe(100)
+    expect(b.fees.find((f) => f.key === 'auto:below_min')).toBeTruthy()
+    expect(b.fees.find((f) => f.name === 'Fee')?.quantity).toBe(6)
+    expect(b.garments_subtotal_cents).toBe(6 * 1000)
+    expect(b.products_subtotal_cents).toBe(30000)
+    expect(b.items_subtotal_cents).toBe(36000)
+    expect(b.subtotal_cents).toBe(36000 + 2500 + 300)
+  })
+
+  it('item costs count in cost, profit and margin; a missing cost counts as nothing', () => {
+    const b = priceQuote(quote([], { items: [item({ qty: 10, unit_price_cents: 1000, unit_cost_cents: 400 }), item({ unit_price_cents: 5000 })] }), ctx({ ink_labor_cost_per_piece_cents: 100 }))
+    expect(b.items[0]).toMatchObject({ total_cents: 10000, cost_cents: 4000, margin_bp: 6000 })
+    expect(b.items[1]).toMatchObject({ cost_cents: null, margin_bp: null })
+    expect(b.cost_cents).toBe(4000) // no ink/labor on items
+    expect(b.profit_cents).toBe(15000 - 4000)
+    expect(b.margin_bp).toBe(7333)
+  })
+
+  it('hat locations price like any other and summarise with their label', () => {
+    const emb = imprint({ method: 'embroidery', stitch_count: 6000, location: 'hat_front' })
+    const b = priceQuote(quote([line({ OSFA: 24 }, [emb])], noScreens), ctx())
+    expect(b.lines[0].groups.map((g) => g.group)).toEqual(['base'])
+    expect(b.lines[0].decoration_per_piece_cents).toBe(800)
+    expect(imprintSummary(emb)).toBe('Hat front – embroidery, 6,000 stitches')
   })
 })

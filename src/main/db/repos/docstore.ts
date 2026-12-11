@@ -4,7 +4,7 @@
  */
 import type Database from 'better-sqlite3'
 import type { QuoteBreakdown } from '@shared/pricing/types'
-import { buildPricingBase, type PricingBase, type QuoteCustomerSummary, type QuoteFee, type QuoteImprint, type QuoteLine, type QuoteTotals } from '@shared/quote'
+import { buildPricingBase, type PricingBase, type QuoteCustomerSummary, type QuoteFee, type QuoteImprint, type QuoteItem, type QuoteLine, type QuoteTotals } from '@shared/quote'
 import { customerDisplayName } from '@shared/schemas'
 import { UserError } from '../errors'
 import { fromRow, insert, toRow } from '../rows'
@@ -16,15 +16,16 @@ type DB = Database.Database
 export type DocKind = 'quote' | 'invoice'
 
 const TABLES = {
-  quote: { lines: 'quote_line_items', sizes: 'quote_line_sizes', imprints: 'quote_imprints', fees: 'quote_fees', fk: 'quote_id' },
-  invoice: { lines: 'invoice_line_items', sizes: 'invoice_line_sizes', imprints: 'invoice_imprints', fees: 'invoice_fees', fk: 'invoice_id' }
+  quote: { lines: 'quote_line_items', sizes: 'quote_line_sizes', imprints: 'quote_imprints', items: 'quote_items', fees: 'quote_fees', fk: 'quote_id' },
+  invoice: { lines: 'invoice_line_items', sizes: 'invoice_line_sizes', imprints: 'invoice_imprints', items: 'invoice_items', fees: 'invoice_fees', fk: 'invoice_id' }
 } as const
 
 const LINE = { bool: ['customer_supplied', 'is_dark'], json: ['garment', 'costs', 'overrides', 'calculated'] } as const
 const IMPRINT = { bool: ['underbase', 'new_digitizing', 'is_reorder'], json: ['specialty'] } as const
 const FEE = { bool: ['taxable'] } as const
+const ITEM = { bool: ['taxable'] } as const
 
-export function loadChildren(db: DB, kind: DocKind, id: number): { lines: QuoteLine[]; fees: QuoteFee[] } {
+export function loadChildren(db: DB, kind: DocKind, id: number): { lines: QuoteLine[]; items: QuoteItem[]; fees: QuoteFee[] } {
   const t = TABLES[kind]
   const lineRows = db.prepare(`SELECT * FROM ${t.lines} WHERE ${t.fk} = ? ORDER BY sort_order`).all(id) as Record<string, unknown>[]
   const sizeStmt = db.prepare(`SELECT size, qty FROM ${t.sizes} WHERE line_item_id = ? ORDER BY sort_order`)
@@ -55,13 +56,28 @@ export function loadChildren(db: DB, kind: DocKind, id: number): { lines: QuoteL
     delete rest[t.fk]
     return rest as unknown as QuoteFee
   })
-  return { lines, fees }
+  const items = (db.prepare(`SELECT * FROM ${t.items} WHERE ${t.fk} = ? ORDER BY sort_order`).all(id) as Record<string, unknown>[]).map((r) => {
+    const x = fromRow<Record<string, unknown>>(r, ITEM)
+    return {
+      uid: x.uid as string,
+      category: x.category as QuoteItem['category'],
+      name: x.name as string,
+      description: x.description as string,
+      decoration: x.decoration as string,
+      qty: x.qty as number,
+      unit_price_cents: x.unit_price_cents as number,
+      unit_cost_cents: (x.unit_cost_cents as number | null) ?? null,
+      taxable: x.taxable as boolean
+    }
+  })
+  return { lines, items, fees }
 }
 
-/** Replace all lines, sizes, imprints and fees of a document. */
-export function writeChildren(db: DB, kind: DocKind, id: number, lines: QuoteLine[], fees: QuoteFee[], b: QuoteBreakdown): void {
+/** Replace all lines, sizes, imprints, product items and fees of a document. */
+export function writeChildren(db: DB, kind: DocKind, id: number, lines: QuoteLine[], items: QuoteItem[], fees: QuoteFee[], b: QuoteBreakdown): void {
   const t = TABLES[kind]
   db.prepare(`DELETE FROM ${t.lines} WHERE ${t.fk} = ?`).run(id)
+  db.prepare(`DELETE FROM ${t.items} WHERE ${t.fk} = ?`).run(id)
   db.prepare(`DELETE FROM ${t.fees} WHERE ${t.fk} = ?`).run(id)
   const insSize = db.prepare(`INSERT INTO ${t.sizes} (line_item_id, size, qty, sort_order) VALUES (?, ?, ?, ?)`)
   lines.forEach((l, i) => {
@@ -77,6 +93,7 @@ export function writeChildren(db: DB, kind: DocKind, id: number, lines: QuoteLin
     sizes.forEach((s, j) => insSize.run(lineId, s.size, s.qty, j))
     imprints.forEach((imp, j) => insert(db, t.imprints, { ...toRow(imp as unknown as Record<string, unknown>, IMPRINT), line_item_id: lineId, sort_order: j }))
   })
+  items.forEach((x, i) => insert(db, t.items, { ...toRow(x as unknown as Record<string, unknown>, ITEM), [t.fk]: id, sort_order: i, total_cents: b.items[i]?.total_cents ?? x.qty * x.unit_price_cents }))
   fees.forEach((f, i) => insert(db, t.fees, { ...toRow(f as unknown as Record<string, unknown>, FEE), [t.fk]: id, sort_order: i }))
 }
 

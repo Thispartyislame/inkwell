@@ -25,14 +25,14 @@ import { allocateNumber, getSettings } from './settings'
 
 type DB = Database.Database
 const SPEC = { bool: ['rush', 'charge_tax_anyway', 'is_reorder', 'pricing_locked'], json: ['disabled_auto_fees'] } as const
-const EDIT_FIELDS = (Object.keys(InvoiceEditSchema.shape) as (keyof InvoiceEdit)[]).filter((k) => k !== 'id' && k !== 'lines' && k !== 'fees')
+const EDIT_FIELDS = (Object.keys(InvoiceEditSchema.shape) as (keyof InvoiceEdit)[]).filter((k) => k !== 'id' && k !== 'lines' && k !== 'items' && k !== 'fees')
 
 // ---------- reading ----------
 export function loadInvoice(db: DB, id: number): InvoiceRecord {
   const row = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id) as Record<string, unknown> | undefined
   if (!row) throw new NotFoundError('Invoice', id)
   const { pricing_base: _p, totals: _t, ...rest } = row
-  return { ...fromRow<Omit<InvoiceRecord, 'lines' | 'fees'>>(rest, SPEC), ...loadChildren(db, 'invoice', id) }
+  return { ...fromRow<Omit<InvoiceRecord, 'lines' | 'items' | 'fees'>>(rest, SPEC), ...loadChildren(db, 'invoice', id) }
 }
 
 function storedPricing(db: DB, id: number): FrozenPricing | null {
@@ -124,7 +124,7 @@ function writeInvoice(db: DB, inv: InvoiceEdit, pricing: FrozenPricing): QuoteBr
     totals: JSON.stringify(totalsOf(b)),
     total_cents: b.total_cents
   })
-  writeChildren(db, 'invoice', inv.id, inv.lines, inv.fees, b)
+  writeChildren(db, 'invoice', inv.id, inv.lines, inv.items ?? [], inv.fees, b)
   recomputeInvoice(db, inv.id)
   return b
 }
@@ -191,6 +191,7 @@ export function convertQuote(db: DB, quoteId: number, today: string): InvoiceRec
       is_reorder: q.is_reorder,
       disabled_auto_fees: q.disabled_auto_fees,
       lines: q.lines,
+      items: q.items,
       fees: q.fees,
       ...terms(db, today)
     }
@@ -230,7 +231,8 @@ function checkSendable(inv: InvoiceRecord) {
   if (inv.archived_at) throw new UserError('Restore the invoice first')
   if (!inv.customer_id) throw new UserError('Pick a customer first')
 }
-const nothingToBill = (b: QuoteBreakdown, inv: InvoiceEdit) => b.total_pieces === 0 && !inv.fees.length
+/** Nothing on it: no garment pieces, no product items, no fees. */
+const nothingToBill = (b: QuoteBreakdown, inv: InvoiceEdit) => b.total_pieces === 0 && !(inv.items ?? []).length && !inv.fees.length
 
 /** Throws the error markInvoiceSent would, without changing anything (checked before emailing). */
 export function assertInvoiceSendable(db: DB, id: number, today: string): void {

@@ -291,7 +291,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </Select>
             </Card>
             <Card title="Accent color">
-              <Field label="Used for buttons here and headings on your PDFs" error={e.accent_color}>
+              <Field label="Used for buttons here and the items header bar on your PDFs" error={e.accent_color}>
                 <div className="flex gap-2">
                   <input type="color" value={/^#[0-9a-f]{6}$/i.test(v.accent_color) ? v.accent_color : '#2563eb'} onChange={(ev) => f.set('accent_color', ev.target.value)} className="h-9 w-12 rounded border border-slate-300" aria-label="Pick accent color" />
                   <Input className="w-32" value={v.accent_color} onChange={(ev) => f.set('accent_color', ev.target.value)} invalid={!!e.accent_color} />

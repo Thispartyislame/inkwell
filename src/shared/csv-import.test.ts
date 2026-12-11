@@ -95,3 +95,34 @@ describe('colors', () => {
     expect(isDarkHex(guessColorHex('Gold'))).toBe(false)
   })
 })
+
+describe('Phase 6 categories and sizes', () => {
+  it('guesses the new garment categories and keeps hat and tall sizes', () => {
+    const row = (style: string, name: string, size: string) => ({ brand: 'B', style, name, color: 'Black', size, cost: '3.00' })
+    const { garments } = groupCsvRows(
+      [
+        row('112', 'Trucker Cap', 'One size'),
+        row('110', 'Flexfit Cap', '7 1/4'),
+        row('3480', 'Unisex Tank', 'M'),
+        row('5000B', 'Youth Heavy Cotton Tee', 'YM'),
+        row('3001T', 'Toddler Jersey Tee', '2T'),
+        row('BG100', 'Drawstring Backpack', 'OSFA'),
+        row('A100', 'Bib Apron', 'OS'),
+        row('PC61T', 'Tall Essential Tee', '2XLT'),
+        row('18200', 'Jogger Sweatpants', 'L')
+      ],
+      mapping
+    )
+    expect(garments.map((g) => [g.category, g.sizes])).toEqual([
+      ['hat', ['OSFA']],
+      ['hat', ['7 1/4']],
+      ['tank', ['M']],
+      ['youth', ['YM']],
+      ['infant', ['2T']],
+      ['bag', ['OSFA']],
+      ['apron', ['OSFA']],
+      ['tee', ['2XLT']],
+      ['pants', ['L']]
+    ])
+  })
+})

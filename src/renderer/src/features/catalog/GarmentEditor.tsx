@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { colorFromName, isDarkHex } from '@shared/colors'
 import { GARMENT_CATEGORIES, GARMENT_CATEGORY_LABELS, GarmentSchema, SUPPLIER_LABELS, SUPPLIERS, type GarmentInput } from '@shared/schemas'
-import { normalizeSize, SIZE_GROUP_LABELS, SIZE_GROUPS, sizeGroup, sortSizes, STANDARD_SIZES, YOUTH_SIZES, type SizeGroup } from '@shared/sizes'
+import { HAT_SIZES, normalizeSize, SIZE_GROUP_LABELS, SIZE_GROUPS, sizeGroup, sortSizes, STANDARD_SIZES, YOUTH_SIZES, type SizeGroup } from '@shared/sizes'
 import { bpToPercentString, formatMoney } from '@shared/money'
 import { garmentCosts, garmentGroupPrices, type GarmentGroupPrice } from '@shared/pricing/garment'
 import { useAsync } from '../../components/toast'
@@ -112,6 +112,8 @@ function Editor({ id }: { id: number }) {
     if (add.length) f.set('colors', [...v.colors, ...add])
     setNewColor('')
   }
+  // Hats offer one size and stretch-fit sizes first (fitted sizes like 7 1/4 go in as custom sizes).
+  const sizeSets: readonly (readonly string[])[] = v.category === 'hat' ? [HAT_SIZES.slice(0, 6), STANDARD_SIZES, YOUTH_SIZES] : [STANDARD_SIZES, YOUTH_SIZES]
   const toggleSize = (s: string) => f.set('sizes', v.sizes.includes(s) ? v.sizes.filter((x) => x !== s) : sortSizes([...v.sizes, s]))
   const groupsUsed = new Set(v.sizes.map(sizeGroup))
 
@@ -266,7 +268,7 @@ function Editor({ id }: { id: number }) {
 
           <Card title="Sizes">
             <div className="flex flex-col gap-3">
-              {[STANDARD_SIZES, YOUTH_SIZES].map((set, k) => (
+              {sizeSets.map((set, k) => (
                 <div key={k} className="flex flex-wrap gap-1.5">
                   {set.map((s) => (
                     <button
@@ -286,7 +288,7 @@ function Editor({ id }: { id: number }) {
               ))}
               <div className="flex flex-wrap items-center gap-1.5">
                 {v.sizes
-                  .filter((s) => !(STANDARD_SIZES as readonly string[]).includes(s) && !(YOUTH_SIZES as readonly string[]).includes(s))
+                  .filter((s) => !sizeSets.some((set) => set.includes(s)))
                   .map((s) => (
                     <Badge key={s} color="blue">
                       {s}

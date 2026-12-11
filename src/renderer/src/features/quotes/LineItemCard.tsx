@@ -4,23 +4,51 @@ import { colorFromName, isDarkHex } from '@shared/colors'
 import { bpToPercentString, formatMoney } from '@shared/money'
 import { pickMatrix } from '@shared/pricing/engine'
 import { marginBp } from '@shared/pricing/garment'
-import { IMPRINT_LOCATIONS, LOCATION_LABELS, PRINT_SIZES, type LineBreakdown, type MatrixForPricing, type PricingWarning } from '@shared/pricing/types'
-import { garmentTitle, newImprint, newUid, type PricingBase, type QuoteImprint, type QuoteLine } from '@shared/quote'
-import { DECORATION_METHODS, METHOD_LABELS, SPECIALTY_INKS, SPECIALTY_LABELS, type Garment } from '@shared/schemas'
-import { normalizeSize, SIZE_GROUP_LABELS, sizeGroup, sortSizes, STANDARD_SIZES, YOUTH_SIZES } from '@shared/sizes'
+import { HAT_LOCATIONS, IMPRINT_LOCATIONS, LOCATION_LABELS, PRINT_SIZES, type LineBreakdown, type MatrixForPricing, type PricingWarning } from '@shared/pricing/types'
+import { garmentTitle, isHatLine, newImprint, newUid, type PricingBase, type QuoteImprint, type QuoteLine } from '@shared/quote'
+import { DECORATION_METHODS, GARMENT_CATEGORIES, GARMENT_CATEGORY_LABELS, METHOD_LABELS, SPECIALTY_INKS, SPECIALTY_LABELS, type Garment } from '@shared/schemas'
+import { normalizeSize, ONE_SIZE, SIZE_GROUP_LABELS, sizeGroup, sizeSuggestions, sortSizes } from '@shared/sizes'
 import { Badge, Button, Checkbox, cx, Input, IntInput, MoneyInput, Select, Switch } from '../../components/ui'
 import { useGarments } from '../../lib/queries'
 import { Link } from 'react-router'
 import { GarmentPicker, type GarmentChoice } from './pickers'
 
 const DEFAULT_SIZES = ['S', 'M', 'L', 'XL', '2XL', '3XL']
+const HAT_DEFAULT_SIZES = [ONE_SIZE]
+const HAT_WORDS = /\b(hats?|caps?(?! ?sleeve)|beanies?|trucker|snapback|visor|bucket hat|dad hat|5-panel|richardson)\b/i
+const defaultSizes = (category: QuoteLine['garment']['category']) => (category === 'hat' ? HAT_DEFAULT_SIZES : DEFAULT_SIZES)
+
+/** Change a line's garment type; an untouched size grid follows (one size for hats, shirt sizes otherwise). */
+export function withCategory(l: QuoteLine, category: QuoteLine['garment']['category']): QuoteLine {
+  const untouched = l.sizes.every((s) => s.qty === 0)
+  const wasHat = isHatLine(l)
+  const isHat = category === 'hat'
+  return {
+    ...l,
+    garment: { ...l.garment, category },
+    sizes: untouched && wasHat !== isHat ? defaultSizes(category).map((size) => ({ size, qty: 0 })) : l.sizes
+  }
+}
+
+/** Imprint locations in menu order: hat locations first on a hat line. */
+export function locationsFor(hat: boolean): QuoteImprint['location'][] {
+  const rest = IMPRINT_LOCATIONS.filter((l) => !HAT_LOCATIONS.includes(l))
+  return hat ? [...HAT_LOCATIONS, ...rest] : [...rest.filter((l) => l !== 'custom'), ...HAT_LOCATIONS, 'custom']
+}
+
+/** The next imprint for a line: front, back, then a sleeve (hats: front, back, left side; embroidered). */
+export function nextImprint(l: QuoteLine): QuoteImprint {
+  const n = l.imprints.length
+  if (isHatLine(l)) return newImprint({ location: n === 0 ? 'hat_front' : n === 1 ? 'hat_back' : n === 2 ? 'hat_left' : 'hat_right', method: 'embroidery', underbase: false })
+  return newImprint({ location: n === 0 ? 'front' : n === 1 ? 'back' : 'left_sleeve', underbase: l.is_dark })
+}
 
 export function lineFromChoice(c: GarmentChoice, prev: QuoteLine): QuoteLine {
   if (c.kind === 'catalog') {
     const g = c.garment
     const keepColor = g.colors.find((x) => x.name.toLowerCase() === prev.color_name.toLowerCase())
     const color = keepColor ?? g.colors[0] ?? { name: '', hex: '#ffffff', is_dark: false }
-    const sizes = g.sizes.length ? g.sizes : DEFAULT_SIZES
+    const sizes = g.sizes.length ? g.sizes : defaultSizes(g.category)
     const qty = new Map(prev.sizes.map((s) => [s.size, s.qty]))
     return withColor(
       {
@@ -35,14 +63,17 @@ export function lineFromChoice(c: GarmentChoice, prev: QuoteLine): QuoteLine {
       color
     )
   }
+  // A custom line keeps a type picked earlier; "trucker cap", "beanie"… start as hats.
+  const kept = !prev.garment_id && prev.garment.category !== 'tee' ? prev.garment.category : 'other'
+  const category = kept === 'other' && HAT_WORDS.test(c.description) ? 'hat' : kept
   return {
     ...prev,
     garment_id: null,
-    garment: { brand: '', style_number: '', name: '', category: 'other', supplier: 'other', supplier_other: '' },
+    garment: { brand: '', style_number: '', name: '', category, supplier: 'other', supplier_other: '' },
     costs: { base: 0, '2xl': 0, '3xl': 0, '4xl_plus': 0 },
     customer_supplied: c.customerSupplied,
     description: c.description || (c.customerSupplied ? 'Customer-supplied garment' : ''),
-    sizes: prev.sizes.length ? prev.sizes : DEFAULT_SIZES.map((s) => ({ size: s, qty: 0 }))
+    sizes: prev.sizes.length ? prev.sizes : defaultSizes(category).map((s) => ({ size: s, qty: 0 }))
   }
 }
 
@@ -61,7 +92,8 @@ function SizeGrid({ line, onChange }: { line: QuoteLine; onChange: (sizes: Quote
   const [adding, setAdding] = useState('')
   const total = line.sizes.reduce((t, s) => t + s.qty, 0)
   const present = new Set(line.sizes.map((s) => s.size))
-  const suggestions = [...STANDARD_SIZES, ...YOUTH_SIZES, '6XL'].filter((s) => !present.has(s))
+  const suggestions = sizeSuggestions(isHatLine(line)).filter((s) => !present.has(s))
+  const listId = `inkwell-sizes-${line.uid}`
   const add = (raw: string) => {
     const s = normalizeSize(raw)
     if (!s || present.has(s)) return
@@ -96,7 +128,7 @@ function SizeGrid({ line, onChange }: { line: QuoteLine; onChange: (sizes: Quote
         <span className="text-[11px] text-slate-400">add</span>
         <Input
           className="h-9 w-16 text-xs"
-          list="inkwell-sizes"
+          list={listId}
           value={adding}
           placeholder="+"
           aria-label="Add size"
@@ -110,7 +142,7 @@ function SizeGrid({ line, onChange }: { line: QuoteLine; onChange: (sizes: Quote
           }}
           onBlur={() => adding && add(adding)}
         />
-        <datalist id="inkwell-sizes">
+        <datalist id={listId}>
           {suggestions.map((s) => (
             <option key={s} value={s} />
           ))}
@@ -129,6 +161,7 @@ function ImprintRow({
   matrices,
   customerMatrixId,
   isDark,
+  hat,
   pricePerPiece,
   onChange,
   onRemove
@@ -137,6 +170,7 @@ function ImprintRow({
   matrices: MatrixForPricing[]
   customerMatrixId: number | null
   isDark: boolean
+  hat: boolean
   pricePerPiece: number | undefined
   onChange: (i: QuoteImprint) => void
   onRemove: () => void
@@ -152,7 +186,7 @@ function ImprintRow({
       <label className="flex flex-col gap-0.5">
         <span className="text-[11px] font-medium text-slate-500">Location</span>
         <Select className="h-8 w-32 text-xs" value={imp.location} onChange={(e) => set('location', e.target.value as QuoteImprint['location'])} aria-label="Location">
-          {IMPRINT_LOCATIONS.map((l) => (
+          {locationsFor(hat).map((l) => (
             <option key={l} value={l}>
               {LOCATION_LABELS[l]}
             </option>
@@ -422,7 +456,14 @@ export function LineItemCard({
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Garment</span>
             <GarmentPicker label={hasGarment ? garmentTitle(line) : ''} autoFocus={!hasGarment} onPick={(c) => onChange(lineFromChoice(c, line))} />
             {!line.garment_id && hasGarment && (
-              <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+              <div className="mt-1 grid grid-cols-[9.5rem_minmax(0,1fr)_auto] items-center gap-2">
+                <Select className="h-9 text-xs" value={line.garment.category} aria-label="Garment type" onChange={(e) => onChange(withCategory(line, e.target.value as QuoteLine['garment']['category']))}>
+                  {GARMENT_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {GARMENT_CATEGORY_LABELS[c]}
+                    </option>
+                  ))}
+                </Select>
                 <Input value={line.description} placeholder="Describe the item" aria-label="Item description" onChange={(e) => onChange({ ...line, description: e.target.value })} />
                 <Checkbox className="text-xs" checked={line.customer_supplied} onChange={(v) => onChange({ ...line, customer_supplied: v })} label="Customer-supplied" />
               </div>
@@ -506,12 +547,7 @@ export function LineItemCard({
               <Button
                 size="sm"
                 icon={<Plus className="size-3.5" />}
-                onClick={() =>
-                  onChange({
-                    ...line,
-                    imprints: [...line.imprints, newImprint({ location: line.imprints.length === 0 ? 'front' : line.imprints.length === 1 ? 'back' : 'left_sleeve', underbase: line.is_dark })]
-                  })
-                }
+                onClick={() => onChange({ ...line, imprints: [...line.imprints, nextImprint(line)] })}
               >
                 Add imprint
               </Button>
@@ -525,6 +561,7 @@ export function LineItemCard({
               matrices={base.matrices}
               customerMatrixId={customerMatrixId}
               isDark={line.is_dark}
+              hat={isHatLine(line)}
               pricePerPiece={lb?.imprints[i]?.per_piece_cents}
               onChange={(x) => onChange({ ...line, imprints: line.imprints.map((y, j) => (j === i ? x : y)) })}
               onRemove={() => onChange({ ...line, imprints: line.imprints.filter((_, j) => j !== i) })}

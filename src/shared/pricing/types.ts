@@ -3,7 +3,7 @@ import type { Cents } from '../money'
 import type { DecorationMethod, FeePresetInput, PricingMatrixInput, PricingRulesInput, SpecialtyInk } from '../schemas'
 import type { SizeGroup } from '../sizes'
 
-export const IMPRINT_LOCATIONS = ['front', 'back', 'left_chest', 'right_chest', 'left_sleeve', 'right_sleeve', 'neck', 'custom'] as const
+export const IMPRINT_LOCATIONS = ['front', 'back', 'left_chest', 'right_chest', 'left_sleeve', 'right_sleeve', 'neck', 'hat_front', 'hat_left', 'hat_right', 'hat_back', 'custom'] as const
 export type ImprintLocation = (typeof IMPRINT_LOCATIONS)[number]
 export const LOCATION_LABELS: Record<ImprintLocation, string> = {
   front: 'Front',
@@ -13,8 +13,14 @@ export const LOCATION_LABELS: Record<ImprintLocation, string> = {
   left_sleeve: 'Left sleeve',
   right_sleeve: 'Right sleeve',
   neck: 'Neck / tag',
+  hat_front: 'Hat front',
+  hat_left: 'Hat left side',
+  hat_right: 'Hat right side',
+  hat_back: 'Hat back',
   custom: 'Custom'
 }
+/** Locations offered first on a hat line (decision 90). */
+export const HAT_LOCATIONS: readonly ImprintLocation[] = ['hat_front', 'hat_left', 'hat_right', 'hat_back']
 export const PRINT_SIZES = ['standard', 'oversized', 'jumbo'] as const
 export type PrintSize = (typeof PRINT_SIZES)[number]
 
@@ -58,11 +64,36 @@ export interface FeeInput {
   taxable: boolean
 }
 
+/**
+ * A product / item line: anything sold by the piece at a set price that isn't a garment with
+ * sizes (mugs, pint glasses, promo products, blank hats, art and design work, services).
+ */
+export interface ItemInput {
+  uid: string
+  qty: number
+  unit_price_cents: Cents
+  /** your cost per unit; null = not entered (counts as 0 in cost and margin) */
+  unit_cost_cents: Cents | null
+  taxable: boolean
+}
+
+export interface ItemBreakdown {
+  uid: string
+  qty: number
+  unit_cents: Cents
+  total_cents: Cents
+  /** null when no cost was entered */
+  cost_cents: Cents | null
+  margin_bp: number | null
+  taxable: boolean
+}
+
 export const AUTO_FEES = ['screens', 'digitizing', 'below_min', 'rush'] as const
 export type AutoFeeKey = (typeof AUTO_FEES)[number]
 
 export interface QuotePricingInput {
   lines: LineInput[]
+  items: ItemInput[]
   fees: FeeInput[]
   disabled_auto_fees: AutoFeeKey[]
   discount_mode: 'percent' | 'flat'
@@ -164,8 +195,17 @@ export interface FeeLine {
 
 export interface QuoteBreakdown {
   lines: LineBreakdown[]
+  items: ItemBreakdown[]
   fees: FeeLine[]
+  /** garment pieces only (product items don't count toward minimums or per-piece fees) */
   total_pieces: number
+  /** total quantity of product items */
+  item_qty: number
+  /** garment lines */
+  garments_subtotal_cents: Cents
+  /** product / item lines */
+  products_subtotal_cents: Cents
+  /** garments + products, before fees */
   items_subtotal_cents: Cents
   fees_subtotal_cents: Cents
   subtotal_cents: Cents

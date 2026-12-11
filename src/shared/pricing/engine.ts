@@ -13,6 +13,7 @@ import type {
   GroupBreakdown,
   ImprintBreakdown,
   ImprintInput,
+  ItemBreakdown,
   LineBreakdown,
   LineInput,
   MatrixForPricing,
@@ -203,8 +204,19 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
     }
   })
 
+  // ---- product / item lines: qty × unit price, no matrix ----
+  const items: ItemBreakdown[] = input.items.map((it) => {
+    const qty = Math.max(0, it.qty | 0)
+    const total = qty * it.unit_price_cents
+    const cost = it.unit_cost_cents == null ? null : qty * it.unit_cost_cents
+    return { uid: it.uid, qty, unit_cents: it.unit_price_cents, total_cents: total, cost_cents: cost, margin_bp: cost == null ? null : marginBp(cost, total), taxable: it.taxable }
+  })
+
   const totalPieces = qtys.reduce((a, b) => a + b, 0)
-  const itemsSubtotal = lines.reduce((t, l) => t + l.total_cents, 0)
+  const garmentsSubtotal = lines.reduce((t, l) => t + l.total_cents, 0)
+  const productsSubtotal = items.reduce((t, x) => t + x.total_cents, 0)
+  const itemsSubtotal = garmentsSubtotal + productsSubtotal
+  const taxableGoods = garmentsSubtotal + items.filter((x) => x.taxable).reduce((t, x) => t + x.total_cents, 0)
   const r = ctx.rules
   const disabled = new Set<AutoFeeKey>(input.disabled_auto_fees)
 
@@ -288,7 +300,7 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
   const otherFees = fees.filter((f) => f.kind !== 'shipping')
   const feesSubtotal = otherFees.reduce((t, f) => t + f.amount_cents, 0)
   const subtotal = itemsSubtotal + feesSubtotal
-  const taxableSubtotal = itemsSubtotal + otherFees.filter((f) => f.taxable).reduce((t, f) => t + f.amount_cents, 0)
+  const taxableSubtotal = taxableGoods + otherFees.filter((f) => f.taxable).reduce((t, f) => t + f.amount_cents, 0)
 
   const discount = Math.min(subtotal, input.discount_mode === 'percent' ? applyBp(subtotal, Math.min(input.discount_value, BP_PER_UNIT)) : Math.max(0, input.discount_value))
   const afterDiscount = subtotal - discount
@@ -326,15 +338,19 @@ export function priceQuote(input: QuotePricingInput, ctx: PricingContext): Quote
   const total = afterDiscount + rush + tax + shipping
   const deposit = applyBp(total, input.deposit_bp)
 
-  // Internal profit estimate: revenue before tax and shipping minus garments and ink/labor.
+  // Internal profit estimate: revenue before tax and shipping minus garments, ink/labor and item costs.
   const revenue = afterDiscount + rush
-  const cost = lines.reduce((t, l) => t + l.cost_cents, 0) + totalPieces * ctx.ink_labor_cost_per_piece_cents
+  const cost = lines.reduce((t, l) => t + l.cost_cents, 0) + totalPieces * ctx.ink_labor_cost_per_piece_cents + items.reduce((t, x) => t + (x.cost_cents ?? 0), 0)
   const profit = revenue - cost
 
   return {
     lines,
+    items,
     fees,
     total_pieces: totalPieces,
+    item_qty: items.reduce((t, x) => t + x.qty, 0),
+    garments_subtotal_cents: garmentsSubtotal,
+    products_subtotal_cents: productsSubtotal,
     items_subtotal_cents: itemsSubtotal,
     fees_subtotal_cents: feesSubtotal,
     subtotal_cents: subtotal,

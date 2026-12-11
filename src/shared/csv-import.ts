@@ -49,6 +49,9 @@ const ALL_SIZES: string[] = [...YOUTH_SIZES, ...STANDARD_SIZES, '6XL']
 export function parseSizes(raw: string): string[] {
   const s = raw.trim()
   if (!s) return []
+  // A fitted hat size ("7 1/4", "7-1/4") is one size, not a list split on "/".
+  const one = normalizeSize(s)
+  if (/^[678] [1-7]\/[248]$/.test(one)) return [one]
   const range = /^([A-Za-z0-9]+)\s*(?:-|–|to)\s*([A-Za-z0-9]+)$/.exec(s)
   if (range) {
     const a = ALL_SIZES.indexOf(normalizeSize(range[1]))
@@ -65,11 +68,20 @@ function guessCategory(raw: string, name: string): GarmentInput['category'] {
   const s = `${raw} ${name}`.toLowerCase()
   const direct = GARMENT_CATEGORIES.find((c) => raw.trim().toLowerCase().replace(/[\s-]+/g, '_') === c)
   if (direct) return direct
+  if (/\bcap\b|\bhat\b|beanie|trucker|snapback|visor/.test(s)) return 'hat'
+  if (/apron/.test(s)) return 'apron'
+  if (/towel/.test(s)) return 'towel'
+  if (/onesie|infant|toddler|\bbodysuit/.test(s)) return 'infant'
+  if (/youth|\bkids?\b/.test(s)) return 'youth'
   if (/hood|pullover|zip/.test(s)) return 'hoodie'
   if (/crew ?neck|sweatshirt/.test(s)) return 'crewneck'
   if (/long ?sleeve|\bls\b/.test(s)) return 'long_sleeve'
-  if (/\bcap\b|\bhat\b|beanie|trucker|snapback/.test(s)) return 'hat'
-  if (/tote|bag/.test(s)) return 'tote'
+  if (/tote/.test(s)) return 'tote'
+  if (/\bbag\b|backpack|drawstring|cinch/.test(s)) return 'bag'
+  if (/tank/.test(s)) return 'tank'
+  if (/raglan|baseball/.test(s)) return 'raglan'
+  if (/jogger|sweatpant|\bpants?\b/.test(s)) return 'pants'
+  if (/shorts/.test(s)) return 'shorts'
   if (/polo/.test(s)) return 'polo'
   if (/jacket|windbreaker|vest/.test(s)) return 'jacket'
   if (/tee|t-shirt|shirt|tank/.test(s)) return 'tee'

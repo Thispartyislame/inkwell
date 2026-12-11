@@ -227,12 +227,19 @@ describe('invoice and receipt documents', () => {
     }
     const partial = doc()
     expect(partial.title).toBe('Invoice')
-    expect(partial.meta.map((m) => m.label)).toEqual(['Invoice date', 'Due date', 'Terms', 'Quote'])
-    expect(partial.totals.slice(-2)).toEqual([
-      { label: 'Payment Nov 21, 2026 · Check #77', amount: '−$100.00', muted: true },
-      { label: 'Balance due', amount: '$140.84', strong: true }
+    expect(partial.label).toBe('Invoice #INV-1001')
+    expect(partial.meta).toEqual([
+      { label: 'Invoice Number', value: 'INV-1001' },
+      { label: 'Invoice Date', value: 'November 21, 2026' },
+      { label: 'Payment Due', value: 'December 6, 2026' },
+      { label: 'Quote Number', value: 'Q-1001' }
     ])
-    expect(partial.callout).toEqual({ label: 'Balance due by Dec 6, 2026', amount: '$140.84' })
+    expect(partial.meta_total).toEqual({ label: 'Amount Due (USD)', value: '$140.84' })
+    expect(partial.totals.slice(-2)).toEqual([
+      { label: 'Total', amount: '$240.84', strong: true },
+      { label: 'Payment on November 21, 2026 using Check #77', amount: '−$100.00', muted: true }
+    ])
+    expect(partial.due).toEqual({ label: 'Amount Due (USD)', amount: '$140.84' })
     expect(partial.how_to_pay).toBe('Venmo @shop')
     expect(partial.stamp).toBe('')
     expect(JSON.stringify(partial)).not.toMatch(/internal|cost|margin|profit/i)
@@ -240,14 +247,16 @@ describe('invoice and receipt documents', () => {
     recordPayment(db, pay({ invoice_id: inv.id, amount_cents: 14084, method: 'zelle' }))
     const paid = doc()
     expect(paid.stamp).toBe('PAID')
-    expect(paid.callout?.label).toBe('Paid in full')
+    expect(paid.due).toEqual({ label: 'Amount Due (USD)', amount: '$0.00' })
     expect(paid.how_to_pay).toBe('')
 
     const { customerSummary } = await import('../../src/main/db/repos/docstore')
     const r = receiptDocument({ payment: { ...p, applied_to: 'INV-1001' }, customer: customerSummary(db, customerId), settings: getSettings(db), logo_url: '', applied: { kind: 'invoice', number: 'INV-1001', job_name: 'Staff tees', total_cents: 24084, paid_cents: 24084 } })
-    expect(r).toMatchObject({ title: 'Receipt', number: 'R-1001', callout: { label: 'Amount received', amount: '$100.00' } })
-    expect(r.receipt?.rows[0]).toEqual({ label: 'Payment for', value: 'Invoice INV-1001 · Staff tees' })
-    expect(r.totals.at(-1)).toEqual({ label: 'Balance remaining', amount: '$0.00', strong: true })
+    expect(r).toMatchObject({ title: 'Receipt', number: 'R-1001', label: 'Receipt #R-1001', bill_to_label: 'Received from', meta_total: { label: 'Amount Paid (USD)', value: '$100.00' } })
+    expect(r.meta.map((m) => m.label)).toEqual(['Receipt Number', 'Payment Date', 'Method'])
+    expect(r.meta[2].value).toBe('Check #77')
+    expect(r.items).toEqual([{ name: 'Payment for Invoice #INV-1001', description: 'Staff tees', decoration: '', qty: 1, unit_price: '$100.00', total: '$100.00' }])
+    expect(r.due).toEqual({ label: 'Balance Remaining (USD)', amount: '$0.00' })
   })
 })
 
@@ -259,7 +268,9 @@ describe('upgrading a Phase 2 database', () => {
     migrate(old, MIGRATIONS.filter((m) => m.version <= 3))
     seedIfEmpty(old)
     const c = saveCustomer(old, customer)
-    const q = createQuote(old, { customer_id: c.id }, TODAY)
+    // Written as Phase 2 stored it (today's repo code expects the latest schema).
+    const ts = new Date().toISOString()
+    const q = { id: Number(old.prepare(`INSERT INTO quotes (number, root_number, customer_id, issued_on, created_at, updated_at) VALUES ('Q-1001', 'Q-1001', ?, ?, ?, ?)`).run(c.id, TODAY, ts, ts).lastInsertRowid) }
     migrate(old)
     expect(loadQuote(old, q.id).number).toBe('Q-1001')
     expect(createInvoice(old, { customer_id: c.id }, TODAY).number).toBe('INV-1001')

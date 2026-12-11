@@ -260,3 +260,82 @@ Choices not dictated by `docs/BUILD_PROMPT.md`. Newest at the bottom.
     films and previews it kept on itself. A job links to one imprint at a time: linking it again
     clears the "from separations" badge on the old imprint (that document's colors stay), and
     linking a non-screen imprint drops its old matrix like a method change in the builder.
+
+## Phase 6
+
+87. **Product / item lines sit next to garment lines and fees.** A quote or invoice has an
+    `items` array (category, name, description, decoration, qty > 0, unit price, optional unit
+    cost, taxable) stored in `quote_items` / `invoice_items` (migration 008) and saved whole with
+    the document. Amount = qty × unit price, no matrix or markup. Items are in the subtotal, the
+    discount (spread in proportion like everything else), percent rush, tax (per-item taxable,
+    customer exemption respected) and deposit. Revisions, duplicates, reorders and quote → invoice
+    conversion copy them; an edit saved without `items` (older renderer) means none.
+88. **Items are not pieces.** `total_pieces` stays the garment count, so the minimum order and
+    small-order fee, per-piece fees' default quantity, ink/labor cost per piece, the "Pieces" line
+    on the quote and the production board count garments only, and the blank-garment order
+    ignores items. An item's cost is optional: when set it counts in cost, profit and margin (and
+    the card shows its margin); when blank it counts as nothing.
+89. **A document with only items is a real document.** A quote can be sent and approved with
+    product items and no garment lines; an invoice with items (and no garments or fees) can be
+    sent. The empty check is "no garment pieces and no items" (plus no fees, for invoices).
+    Documents list garment lines first, then items (bold name, description and decoration
+    underneath, qty, each, amount), then fees; item costs never appear.
+90. **Hats are garment lines with one-size sizing.** "OSFA" is the canonical one size ("One size",
+    "OS", "OSFM", "Adjustable" normalize to it); stretch-fit ("S/M", "L/XL", "XL/2XL") and fitted
+    ("7 1/4", typed "7-1/4" or "71/4") sizes are kept. Any size with a slash prices in the base
+    group, so a hat with one catalog cost never hits a $0 2XL group. A line whose garment
+    category is hat starts with OSFA, suggests hat sizes first, lists the hat imprint locations
+    (front, left side, right side, back) first, and adds new imprints as embroidery. Custom lines
+    get a garment type select; custom text like "trucker cap" or "beanie" starts as a hat.
+    Embroidery pricing is unchanged.
+91. **Any size can be entered and lands in a sensible group.** Youth (YXS–YXL, "Youth M"),
+    toddler (2T–5T) and infant (NB, 6M–24M) price as base; tall LT/XLT base, 2XLT 2XL, 3XLT 3XL,
+    4XLT+ 4XL+; 6XL and up 4XL+. Sorting runs infant → toddler → youth → hat → adult → 6XL+ →
+    tall, unknown labels last. Custom labels keep single spaces (they used to be squashed:
+    "7 1/4" became "71/4").
+92. **More garment categories**: tank, raglan, youth, infant, pants, shorts, bag, apron and towel
+    join the existing values (none removed); CSV import guesses them from the name and keeps a
+    fitted hat size like "7 1/4" whole instead of splitting it on the slash.
+93. **Customer documents follow the owner's reference invoice.** Letter, full-bleed: the PDF has
+    no left/right margins and the template pads its own content (0.3in), so the items header bar
+    and the masthead rule run edge to edge; the in-app preview uses the same full-width template.
+    Masthead: logo top-left, large light uppercase title and the business block (bold name,
+    address, country, a gap, phone / email / website) right-aligned, then a thin gray rule. The
+    masthead sits in an outer table's `thead` and the column headings in the items table's
+    `thead`, so both repeat on every printed page; rows never split. No other app's name or
+    "Powered by" branding.
+94. **Document data is shaped for that layout.** `CustomerDocument` gains `label` ("Invoice
+    #INV-1001", used by the footer), `shop.address` / `shop.contact`, `meta_total` (the shaded
+    row), `bill_to_label`, `DocParty` blocks (bold name, contact person and address, a gap,
+    email / phone), fee rows with qty and unit price (a fee whose amount isn't qty × unit shows as
+    1 × amount), and `due` (the bold row under the totals rule) in place of the old `callout`.
+    Labels: Invoice Number / Invoice Date / Payment Due (+ Payment Terms only when there is no due
+    date, P.O. Number, Quote Number, In-Hands Date) and "Amount Due (USD)"; Quote Number / Date /
+    Valid Until (+ In-Hands Date, Pieces, Revision) and "Total (USD)"; Receipt Number / Payment
+    Date / Method (+ Reference) and "Amount Paid (USD)". The currency code comes from settings.
+    Dates on documents are long ("July 18, 2026"). Payments read "Payment on <date> using <method>".
+95. **Totals.** Subtotal shows only when something adjusts it (discount, rush, tax, shipping);
+    then "Total", payments, a light rule and the bold due row: invoice "Amount Due" (or "Credit"
+    when overpaid; none when void); quote "50% Deposit Due" when there is a deposit, "Balance"
+    once deposits are received, otherwise the bold row is "Total (USD)" itself; receipt "Balance
+    Remaining". The receipt's payment is an item row ("Payment for Invoice #INV-1001", job name
+    underneath). The PAID / VOID / APPROVED stamp stays, in faint gray.
+96. **Page footer**: printToPDF's footer template, centered gray "Page X of Y for <label>" on
+    every page (label HTML-escaped). The free-text PDF footer from settings still prints once at
+    the end of the document. The internal garment order uses the same masthead, header bar and
+    footer ("Garment order <date>"), with Est. cost as its shaded row when costs are shown.
+97. **Black is the document accent for new shops.** Migration 009 sets `accent_color` to black
+    only for a database whose setup isn't finished and whose accent is still the old blue
+    default; shops that finished setup keep theirs. The accent still drives the header bar (and
+    the app's buttons, as before); the header text turns black on a light accent so it stays
+    readable.
+98. **Tall sizes and long X runs keep their upsize group** (Phase 6 review). Since size labels
+    keep their spaces (decision 91), "4XL Tall" no longer collapsed to "4XLTALL" and fell into
+    the base group. Now "2XL Tall", "Large Tall", "4XL-Tall" normalize to 2XLT / LT / 4XLT, and
+    any run of X's ("XXXXXXL", "XXXXLT") becomes its number form, so they price as 2XL, 3XL or
+    4XL+ as before.
+99. **The app UI swaps a near-black accent for a light one in dark mode** (Phase 6 review).
+    With black as the new-shop default (decision 97), dark mode would show black buttons and
+    invisible black focus outlines on a dark background. `appAccent()` uses slate-200 with dark
+    text instead when the accent's luminance is below 0.03 and the app is dark. Documents always
+    use the shop's own accent.

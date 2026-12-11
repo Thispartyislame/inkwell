@@ -90,6 +90,34 @@ export const QuoteFeeSchema = z.object({
 })
 export type QuoteFee = z.infer<typeof QuoteFeeSchema>
 
+export const ITEM_CATEGORIES = ['product', 'drinkware', 'promo', 'hat', 'art', 'design', 'service', 'other'] as const
+export type ItemCategory = (typeof ITEM_CATEGORIES)[number]
+export const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
+  product: 'Product',
+  drinkware: 'Drinkware',
+  promo: 'Promo product',
+  hat: 'Hat',
+  art: 'Art',
+  design: 'Graphic design',
+  service: 'Service',
+  other: 'Other'
+}
+
+/** A product / item line (decision 87): sold by the piece at a set price, no sizes or matrix. */
+export const QuoteItemSchema = z.object({
+  uid,
+  category: z.enum(ITEM_CATEGORIES),
+  name: z.string().trim().min(1, 'Item needs a name').max(200),
+  description: z.string().max(1000),
+  /** free text, e.g. "1-color print, 1 side" or "laser engraved" */
+  decoration: z.string().max(200),
+  qty: z.number().int('Quantities are whole numbers').min(1, 'Quantity must be at least 1').max(1_000_000),
+  unit_price_cents: cents,
+  unit_cost_cents: cents.nullable(),
+  taxable: z.boolean()
+})
+export type QuoteItem = z.infer<typeof QuoteItemSchema>
+
 /** Everything the builder edits. Status, number and dates of record are changed by actions, not saves. */
 export const QuoteEditSchema = z.object({
   id: z.number().int().positive(),
@@ -110,6 +138,8 @@ export const QuoteEditSchema = z.object({
   is_reorder: z.boolean(),
   disabled_auto_fees: z.array(z.enum(AUTO_FEES)),
   lines: z.array(QuoteLineSchema).max(200),
+  /** product / item lines; missing in edits from before Phase 6 */
+  items: z.array(QuoteItemSchema).max(200).default([]),
   fees: z.array(QuoteFeeSchema).max(100)
 })
 export type QuoteEdit = z.infer<typeof QuoteEditSchema>
@@ -245,7 +275,7 @@ export function toImprintInput(i: QuoteImprint): ImprintInput {
 }
 
 /** The part of a quote or invoice the pricing engine reads. */
-export type PricedDoc = Pick<QuoteEdit, 'lines' | 'fees' | 'disabled_auto_fees' | 'discount_mode' | 'discount_value' | 'rush' | 'deposit_bp' | 'charge_tax_anyway' | 'tax_bp_override'>
+export type PricedDoc = Pick<QuoteEdit, 'lines' | 'items' | 'fees' | 'disabled_auto_fees' | 'discount_mode' | 'discount_value' | 'rush' | 'deposit_bp' | 'charge_tax_anyway' | 'tax_bp_override'>
 
 export function toPricingInput(q: PricedDoc, amountPaid = 0): QuotePricingInput {
   return {
@@ -257,6 +287,7 @@ export function toPricingInput(q: PricedDoc, amountPaid = 0): QuotePricingInput 
       imprints: l.imprints.map(toImprintInput),
       overrides: Object.fromEntries(SIZE_GROUPS.filter((g) => l.overrides[g] != null).map((g) => [g, l.overrides[g]!])) as Partial<Record<SizeGroup, Cents>>
     })),
+    items: (q.items ?? []).map((x) => ({ uid: x.uid, qty: x.qty, unit_price_cents: x.unit_price_cents, unit_cost_cents: x.unit_cost_cents, taxable: x.taxable })),
     fees: q.fees.map((f) => ({ uid: f.uid, name: f.name, kind: f.kind, basis: f.basis, quantity: f.quantity, amount_cents: f.amount_cents, taxable: f.taxable })),
     disabled_auto_fees: q.disabled_auto_fees,
     discount_mode: q.discount_mode,
@@ -281,6 +312,14 @@ export function sendBlocker(b: Pick<QuoteBreakdown, 'warnings'>): string | null 
   return msgs.length ? `Fix the pricing first: ${msgs.join(' ')}` : null
 }
 
+/**
+ * Why a document can't go out yet because there is nothing on it: no garment line with
+ * quantities and no product item. Returns the message, or null.
+ */
+export function emptyDocBlocker(doc: Pick<PricedDoc, 'items'>, b: Pick<QuoteBreakdown, 'total_pieces'>): string | null {
+  return b.total_pieces > 0 || (doc.items ?? []).length > 0 ? null : 'Add at least one line item with quantities or a product item'
+}
+
 export const newUid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`).slice(0, 36)
 
 export function newImprint(over: Partial<QuoteImprint> = {}): QuoteImprint {
@@ -303,6 +342,13 @@ export function newImprint(over: Partial<QuoteImprint> = {}): QuoteImprint {
     ...over
   }
 }
+
+export function newItem(over: Partial<QuoteItem> = {}): QuoteItem {
+  return { uid: newUid(), category: 'product', name: '', description: '', decoration: '', qty: 1, unit_price_cents: 0, unit_cost_cents: null, taxable: true, ...over }
+}
+
+/** Hats get one-size sizing and hat imprint locations. */
+export const isHatLine = (l: Pick<QuoteLine, 'garment'>) => l.garment.category === 'hat'
 
 export const EMPTY_GARMENT_SNAPSHOT: GarmentSnapshot = { brand: '', style_number: '', name: '', category: 'tee', supplier: 'other', supplier_other: '' }
 

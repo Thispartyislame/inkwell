@@ -1,16 +1,19 @@
-import { Plus } from 'lucide-react'
+import { Package, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { QuoteBreakdown } from '@shared/pricing/types'
-import { newLine, type FrozenPricing, type PricedDoc } from '@shared/quote'
+import { newItem, newLine, type FrozenPricing, type PricedDoc } from '@shared/quote'
 import { useToast } from '../../components/toast'
 import { Button, ConfirmDialog } from '../../components/ui'
+import { ItemCard } from './ItemCard'
 import { cloneLine, LineItemCard } from './LineItemCard'
 
-/** The list of line items on a quote or invoice, with add / duplicate / move / remove. */
+/** Garment line items and product items on a quote or invoice, with add / duplicate / move / remove. */
 export function LineItemsEditor<E extends PricedDoc>({ edit, update, breakdown, pricing }: { edit: E; update: (fn: (e: E) => E) => void; breakdown: QuoteBreakdown; pricing: FrozenPricing }) {
   const toast = useToast()
   const [removing, setRemoving] = useState<number | null>(null)
   const setLines = (fn: (lines: E['lines']) => E['lines']) => update((e) => ({ ...e, lines: fn(e.lines) }))
+  const setItems = (fn: (items: E['items']) => E['items']) => update((e) => ({ ...e, items: fn(e.items ?? []) }))
+  const items = edit.items ?? []
   const lineWarnings = (uid: string) => breakdown.warnings.filter((w) => w.line_uid === uid && w.code !== 'unit_override' && w.code !== 'no_quantity')
   return (
     <>
@@ -46,9 +49,32 @@ export function LineItemsEditor<E extends PricedDoc>({ edit, update, breakdown, 
           }}
         />
       ))}
-      <Button className="self-start" icon={<Plus className="size-4" />} onClick={() => setLines((ls) => [...ls, newLine()])}>
-        Add line item
-      </Button>
+      {items.map((x, i) => (
+        <ItemCard
+          key={x.uid}
+          item={x}
+          index={i}
+          count={items.length}
+          ib={breakdown.items?.[i]}
+          onChange={(y) => setItems((xs) => xs.map((z, j) => (j === i ? y : z)))}
+          onRemove={() => setItems((xs) => xs.filter((_, j) => j !== i))}
+          onMove={(dir) =>
+            setItems((xs) => {
+              const next = [...xs]
+              ;[next[i], next[i + dir]] = [next[i + dir], next[i]]
+              return next
+            })
+          }
+        />
+      ))}
+      <div className="flex flex-wrap gap-2 self-start">
+        <Button icon={<Plus className="size-4" />} onClick={() => setLines((ls) => [...ls, newLine()])}>
+          Add line item
+        </Button>
+        <Button icon={<Package className="size-4" />} onClick={() => setItems((xs) => [...xs, newItem()])} title="Mugs, pint glasses, promo products, hats sold by the piece, art and design work">
+          Add item
+        </Button>
+      </div>
       <ConfirmDialog open={removing != null} onOpenChange={(o) => !o && setRemoving(null)} title="Remove line item?" danger confirmLabel="Remove" onConfirm={() => setLines((ls) => ls.filter((_, j) => j !== removing))}>
         This line has quantities entered. It will be removed.
       </ConfirmDialog>

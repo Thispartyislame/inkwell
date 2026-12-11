@@ -390,6 +390,21 @@ quote→invoice conversion freezes prices (repo-level test against an in-memory 
 - [x] Tests: detection, merge, knockout, overprint, drop, spread, underbase union + choke, highlight white, halftone, film 100% scale/page/mirror/invert, PDF import, garment change, jobs + linking; fixtures for 1-color text, 3-color overlap, thin strokes, gradient, dark garment; E2E open → merge → garment → export PDF/PNG → link
 - [x] Installer builds on GitHub Actions (Windows/macOS/Linux), install + uninstall checked; uninstaller asks before deleting data
 
+### Phase 6: Products & document refresh
+- [x] Product / item lines on quotes and invoices (category, name, description, decoration, qty, price, optional cost, taxable); migration 008 (`quote_items`, `invoice_items`)
+- [x] Pricing: qty × unit price in subtotal, discount, rush, tax (taxable + exemption), deposit, totals; item cost in cost/profit/margin; garments vs products in the totals card
+- [x] Revisions, duplicate, reorder and quote → invoice conversion carry items; standalone invoices use them
+- [x] Item-only quotes can be sent/approved and item-only invoices sent; reports and dashboard count item sales; garment order ignores items
+- [x] Builder and invoice editor: "Add item" next to "Add line item", item card with category, name, description, decoration, qty, price, optional cost, taxable, line total and margin, reorder/remove
+- [x] Documents: items render as rows (bold name, description and decoration, qty, each, amount) in the existing table
+- [x] Hats: OSFA / stretch-fit / fitted sizes in the base group, hat sizes and hat imprint locations first on hat lines, embroidery by default; garment type select on custom lines
+- [x] Any size: youth, toddler, infant, tall, 6XL+ and custom labels kept, ordered and grouped; more garment categories
+- [x] Tests: item pricing (tax/exempt/discount/rush/deposit/margin), storage round-trip, revise/duplicate/convert, item-only documents, reports, documents, size grouping and ordering; E2E `phase6.spec.ts` (hat line + items → totals → preview/PDF; item-only quote → invoice)
+- [x] Restyle customer documents to match the reference invoice: masthead (title + business block, repeated on every page), Bill to + right-aligned meta with shaded amount row, full-bleed accent header bar repeated per page, item/garment/fee rows, totals with rule and bold amount due, "Page X of Y for Invoice #N" footer; same layout for quotes, receipts and the garment order (decisions 93–96)
+- [x] Black document accent for new shops (migration 009); header text stays readable on light accents (decision 97)
+- [x] Tests: `test/unit/documents.test.ts` (labels, meta, due rows, fee/item/receipt rows, footer label, margins, migration 009); E2E `documents.spec.ts` (13-item invoice spills to page 2 with header and footer on both pages, garment + item + fees + partial payment, receipt, quote, preview full-width bar, garment order; Letter page sizes)
+- [x] Review fixes: tall / long-X sizes keep their upsize group (decision 98); near-black accent readable in dark mode (decision 99); tests for migrations 008/009 on a populated v7 database and item money edge cases (discount over taxable + non-taxable items, exempt customer, rounding)
+
 ## 7. Open questions / risks
 
 1. **PDF/.AI import (Ph. 5)**: plan is pdf.js (Apache-2.0), reading the operator list to

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
 import type { CustomerDocument } from '@shared/documents'
+import { footerTemplate, PDF_MARGINS } from './layout'
 
 /**
  * Render a document to a Letter-size PDF: load the same React template the in-app preview uses
@@ -16,9 +17,6 @@ function register() {
   ipcMain.handle('pdf:payload', (e) => payloads.get(e.sender.id) ?? null)
   ipcMain.on('pdf:ready', (e) => ready.get(e.sender.id)?.())
 }
-
-const FOOTER = `<div style="width:100%;font-family:Helvetica,Arial,sans-serif;font-size:7.5px;color:#8a8f98;text-align:right;padding:0 0.5in;">
-Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>`
 
 export async function renderPdf(doc: CustomerDocument): Promise<Buffer> {
   register()
@@ -41,10 +39,10 @@ export async function renderPdf(doc: CustomerDocument): Promise<Buffer> {
     return await win.webContents.printToPDF({
       pageSize: 'Letter',
       printBackground: true,
-      margins: { top: 0.5, bottom: 0.6, left: 0.5, right: 0.5 },
+      margins: PDF_MARGINS,
       displayHeaderFooter: true,
       headerTemplate: '<div></div>',
-      footerTemplate: FOOTER,
+      footerTemplate: footerTemplate(doc.label),
       preferCSSPageSize: false
     })
   } finally {

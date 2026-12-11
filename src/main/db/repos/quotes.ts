@@ -3,6 +3,7 @@ import { addDays } from '@shared/dates'
 import type { QuoteFilter } from '@shared/ipc'
 import type { QuoteBreakdown } from '@shared/pricing/types'
 import {
+  emptyDocBlocker,
   isEditable,
   priceQuoteDoc,
   sendBlocker,
@@ -28,7 +29,7 @@ import { allocateNumber, getSettings } from './settings'
 type DB = Database.Database
 
 const QUOTE = { bool: ['rush', 'charge_tax_anyway', 'is_reorder'], json: ['disabled_auto_fees'] } as const
-const EDIT_FIELDS = (Object.keys(QuoteEditSchema.shape) as (keyof QuoteEdit)[]).filter((k) => k !== 'id' && k !== 'lines' && k !== 'fees')
+const EDIT_FIELDS = (Object.keys(QuoteEditSchema.shape) as (keyof QuoteEdit)[]).filter((k) => k !== 'id' && k !== 'lines' && k !== 'items' && k !== 'fees')
 
 // ---------- reading ----------
 function quoteRow(db: DB, id: number): Record<string, unknown> {
@@ -39,9 +40,9 @@ function quoteRow(db: DB, id: number): Record<string, unknown> {
 
 export function loadQuote(db: DB, id: number): QuoteRecord {
   const { pricing_base: _p, totals: _t, ...row } = quoteRow(db, id)
-  const q = fromRow<Omit<QuoteRecord, 'lines' | 'fees'>>(row, QUOTE)
-  const { lines, fees } = loadChildren(db, 'quote', id)
-  return { ...q, lines, fees }
+  const q = fromRow<Omit<QuoteRecord, 'lines' | 'items' | 'fees'>>(row, QUOTE)
+  const { lines, items, fees } = loadChildren(db, 'quote', id)
+  return { ...q, lines, items, fees }
 }
 
 function frozenPricing(db: DB, id: number): FrozenPricing | null {
@@ -132,7 +133,7 @@ export function getQuoteTotals(db: DB, id: number): QuoteTotals {
 /** Write the editable fields and replace all child rows; recompute and store prices. */
 function writeQuote(db: DB, q: QuoteEdit, pricing: FrozenPricing): QuoteBreakdown {
   const b = priceWith(q, pricing)
-  const { lines, fees, id } = q
+  const { lines, items, fees, id } = q
   // Only the editable fields; status, numbers and timestamps change through actions.
   const fields = Object.fromEntries(EDIT_FIELDS.map((k) => [k, q[k]]))
   update(db, 'quotes', id, {
@@ -141,7 +142,7 @@ function writeQuote(db: DB, q: QuoteEdit, pricing: FrozenPricing): QuoteBreakdow
     totals: JSON.stringify(totalsOf(b)),
     total_cents: b.total_cents
   })
-  writeChildren(db, 'quote', id, lines, fees, b)
+  writeChildren(db, 'quote', id, lines, items ?? [], fees, b)
   return b
 }
 
@@ -196,7 +197,8 @@ function freeze(db: DB, q: QuoteRecord, today: string): QuoteBreakdown {
 
 function requireSendable(q: QuoteRecord, b: QuoteBreakdown): void {
   if (!q.customer_id) throw new UserError('Pick a customer first')
-  if (!q.lines.length || b.total_pieces === 0) throw new UserError('Add at least one line item with quantities')
+  const empty = emptyDocBlocker(q, b)
+  if (empty) throw new UserError(empty)
   const blocker = sendBlocker(b)
   if (blocker) throw new UserError(blocker)
 }

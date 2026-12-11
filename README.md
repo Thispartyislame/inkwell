@@ -20,6 +20,19 @@ separations with film output, and installers for Windows and macOS. See
 | Ctrl/Cmd+P | Open the PDF of the quote or invoice you're looking at |
 | Ctrl/Cmd+1…8 | Dashboard, Quotes, Invoices, Production, Customers, Catalog, Pricing, Reports |
 
+## Products, hats and art work
+
+Besides garment lines, a quote or invoice can hold **items**: mugs, pint glasses, promo
+products, art and design work, services. Click **Add item**, pick a category, and enter a
+name, description, decoration (e.g. "1-color print, 1 side"), quantity and price. Add your
+cost if you want to see the margin (it never prints). Items count in the subtotal, discount,
+tax (untick *Taxable* for non-taxable work) and deposit; a quote or invoice can be items only.
+
+**Hats** are garment lines: pick a hat garment (or set *Garment type* to Hat) and sizes start at
+**OSFA**. Fitted (7 1/4) and stretch-fit (S/M, L/XL) sizes work too, the hat locations (front,
+sides, back) are listed first, and new imprints default to embroidery. Any garment size can
+be typed: youth, toddler, tall (LT, 2XLT…), 6XL and up, or your own labels.
+
 ## Production and ordering blanks
 
 Approving a quote puts the job on **Production** at "Awaiting art"; drag cards along as the

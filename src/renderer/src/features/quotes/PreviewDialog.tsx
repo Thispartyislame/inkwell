@@ -15,7 +15,7 @@ export function PreviewDialog({ kind, id, open, onOpenChange, version }: { kind:
         <Loading />
       ) : (
         <div className="flex justify-center rounded-md bg-slate-200 p-6 dark:bg-slate-950">
-          <div className="inkdoc-preview relative bg-white p-[0.5in] shadow-xl" style={{ width: '8.5in', zoom: 0.92 }}>
+          <div className="inkdoc-preview relative bg-white pt-[0.32in] pb-[0.5in] shadow-xl" style={{ width: '8.5in', zoom: 0.92 }}>
             <DocumentView doc={data} />
           </div>
         </div>

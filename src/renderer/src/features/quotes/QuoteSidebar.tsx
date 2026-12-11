@@ -112,7 +112,14 @@ export function TotalsCard<E extends PricedDoc>({ edit, breakdown: b, defaultTax
   const margin = b.margin_bp
   return (
     <Card title="Totals" bodyClassName="p-4 text-sm">
-      <Row label={`Items (${b.total_pieces} pcs)`} value={formatMoney(b.items_subtotal_cents)} muted />
+      {b.products_subtotal_cents > 0 || (b.items?.length ?? 0) > 0 ? (
+        <>
+          <Row label={`Garments (${b.total_pieces} pcs)`} value={formatMoney(b.garments_subtotal_cents)} muted />
+          <Row label={`Products (${b.item_qty})`} value={formatMoney(b.products_subtotal_cents)} muted />
+        </>
+      ) : (
+        <Row label={`Items (${b.total_pieces} pcs)`} value={formatMoney(b.items_subtotal_cents)} muted />
+      )}
       <Row label="Fees" value={formatMoney(b.fees_subtotal_cents)} muted />
       <Row label="Subtotal" value={formatMoney(b.subtotal_cents)} />
       <div className="flex items-center justify-between gap-2 py-1">
@@ -180,7 +187,7 @@ export function TotalsCard<E extends PricedDoc>({ edit, breakdown: b, defaultTax
       <div className="mt-3 rounded-md border border-dashed border-slate-300 p-2.5 text-xs dark:border-slate-700">
         <div className="mb-1 font-semibold text-slate-500">Internal only</div>
         <div className="flex justify-between">
-          <span>Cost (garments + ink/labor)</span>
+          <span>Cost (garments, ink/labor, items)</span>
           <span className="tabular">{formatMoney(b.cost_cents)}</span>
         </div>
         <div className="flex justify-between">

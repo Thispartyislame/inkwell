@@ -114,7 +114,7 @@ test('pay in full, receipt, void a payment', async () => {
   await win.getByRole('button', { name: 'Preview' }).click()
   const doc = win.getByRole('dialog').locator('.inkdoc')
   await expect(doc).toContainText('PAID')
-  await expect(doc).toContainText('Paid in full')
+  await expect(doc).toContainText('Amount Due (USD):$0.00')
   await expect(doc).toContainText('Check #1042')
   await win.keyboard.press('Escape')
 

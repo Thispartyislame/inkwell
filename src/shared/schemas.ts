@@ -152,16 +152,25 @@ export function customerDisplayName(c: Pick<Customer, 'company_name' | 'first_na
 }
 
 // ---------- garments ----------
-export const GARMENT_CATEGORIES = ['tee', 'long_sleeve', 'hoodie', 'crewneck', 'hat', 'tote', 'polo', 'jacket', 'other'] as const
+export const GARMENT_CATEGORIES = ['tee', 'long_sleeve', 'tank', 'raglan', 'hoodie', 'crewneck', 'polo', 'jacket', 'youth', 'infant', 'pants', 'shorts', 'hat', 'tote', 'bag', 'apron', 'towel', 'other'] as const
 export const GARMENT_CATEGORY_LABELS: Record<(typeof GARMENT_CATEGORIES)[number], string> = {
   tee: 'Tee',
   long_sleeve: 'Long sleeve',
+  tank: 'Tank top',
+  raglan: 'Raglan / baseball tee',
   hoodie: 'Hoodie',
   crewneck: 'Crewneck',
-  hat: 'Hat',
-  tote: 'Tote',
   polo: 'Polo',
-  jacket: 'Jacket',
+  jacket: 'Jacket / vest',
+  youth: 'Youth / kids',
+  infant: 'Infant / toddler',
+  pants: 'Pants / joggers',
+  shorts: 'Shorts',
+  hat: 'Hat / beanie',
+  tote: 'Tote',
+  bag: 'Bag / backpack',
+  apron: 'Apron',
+  towel: 'Towel',
   other: 'Other'
 }
 export const SUPPLIERS = ['ss_activewear', 'sanmar', 'alphabroder', 'local', 'other'] as const
