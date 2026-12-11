@@ -509,6 +509,7 @@ describe('restoring a full backup (.zip): data and files', () => {
     expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE) || f.startsWith(RESTORE_STAGING) || f.includes('journal'))).toEqual([])
   })
 
+  // Windows retries a locked rename for about 4.5 s (renameWithRetry), and this test hits two of them
   it('when undoing a failed swap fails too (a locked folder), the next start still puts the files back', async () => {
     addCustomer(db, 'Current')
     put('logo/l.png', 'current logo')
@@ -538,7 +539,7 @@ describe('restoring a full backup (.zip): data and files', () => {
     db = openDatabase(dbFile)
     expect(listCustomers(db).map((c) => c.company_name)).toEqual(['Current'])
     expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE) || f.includes('journal'))).toEqual([])
-  })
+  }, 30_000)
 
   it('retries a rename Windows briefly refuses (antivirus, indexer) instead of failing the restore', async () => {
     addCustomer(db, 'In the backup')
