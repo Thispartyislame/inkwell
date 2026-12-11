@@ -18,7 +18,7 @@
 
 ## Recommendations from the section review (December 2026)
 
-- Back up attachments with the database (one zip), with a second copy to a USB or synced folder
+- ~~Back up attachments with the database (one zip), with a second copy to a USB or synced folder~~ (done in Phase 7, decisions 100, 109, 110)
 - Saved product catalog for promo items and drinkware (supplier, cost, default price), like garments
 - A/R aging report (current / 30 / 60 / 90+), customer statements and reminder emails
 - Refunds and customer credits instead of void-and-reissue; snapshot the PDF at send time

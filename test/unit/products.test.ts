@@ -243,7 +243,7 @@ describe('products repo', () => {
   })
 })
 
-/** A quote / invoice with one item line from a product (the builder doesn't set product_id yet). */
+/** A quote / invoice with one item line from a product, inserted directly (see product-items.test.ts for the real save path). */
 function insertItemUsing(kind: 'quote' | 'invoice', productId: number) {
   const doc = kind === 'quote' ? createQuote(db, {}, '2026-12-01') : createInvoice(db, {}, '2026-12-01')
   db.prepare(`INSERT INTO ${kind}_items (${kind}_id, uid, sort_order, name, qty, product_id) VALUES (?, 'u1', 0, 'Pint', 12, ?)`).run(doc.id, productId)

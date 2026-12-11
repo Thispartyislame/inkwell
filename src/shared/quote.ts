@@ -114,7 +114,18 @@ export const QuoteItemSchema = z.object({
   qty: z.number().int('Quantities are whole numbers').min(1, 'Quantity must be at least 1').max(1_000_000),
   unit_price_cents: cents,
   unit_cost_cents: cents.nullable(),
-  taxable: z.boolean()
+  taxable: z.boolean(),
+  /** the saved product this line was picked from or saved as (null for blank items; decision 111) */
+  product_id: z.number().int().positive().nullable().optional(),
+  /** copy of the product's price breaks when it was picked; quantity changes re-apply them */
+  price_breaks: z
+    .array(z.object({ min_qty: z.number().int().min(1).max(1_000_000), unit_price_cents: cents }))
+    .min(1)
+    .max(20)
+    .nullable()
+    .optional(),
+  /** the price was typed by hand: quantity changes no longer re-apply the price breaks */
+  price_manual: z.boolean().optional()
 })
 export type QuoteItem = z.infer<typeof QuoteItemSchema>
 
@@ -344,7 +355,7 @@ export function newImprint(over: Partial<QuoteImprint> = {}): QuoteImprint {
 }
 
 export function newItem(over: Partial<QuoteItem> = {}): QuoteItem {
-  return { uid: newUid(), category: 'product', name: '', description: '', decoration: '', qty: 1, unit_price_cents: 0, unit_cost_cents: null, taxable: true, ...over }
+  return { uid: newUid(), category: 'product', name: '', description: '', decoration: '', qty: 1, unit_price_cents: 0, unit_cost_cents: null, taxable: true, product_id: null, price_breaks: null, price_manual: false, ...over }
 }
 
 /** Hats get one-size sizing and hat imprint locations. */

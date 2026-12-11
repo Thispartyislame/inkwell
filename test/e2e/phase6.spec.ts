@@ -76,6 +76,7 @@ test('a hat line and product items in the builder', async () => {
 
   // Product items
   await win.getByRole('button', { name: 'Add item', exact: true }).click()
+  await win.getByRole('menuitem', { name: 'Blank item' }).click()
   await expect(item(1).getByLabel('Item name')).toBeFocused()
   await item(1).getByLabel('Item category').selectOption('drinkware')
   await item(1).getByLabel('Item name').fill('16 oz pint glass')
@@ -88,6 +89,7 @@ test('a hat line and product items in the builder', async () => {
   await expect(item(1)).toContainText('Margin 65.38%')
 
   await win.getByRole('button', { name: 'Add item', exact: true }).click()
+  await win.getByRole('menuitem', { name: 'Blank item' }).click()
   await item(2).getByLabel('Item category').selectOption('art')
   await item(2).getByLabel('Item name').fill('Custom Pedal Art')
   await item(2).getByLabel('Item description').fill('Frankly CR pedal, full color')
@@ -137,6 +139,7 @@ test('an item-only quote can be sent, approved and invoiced', async () => {
   await win.keyboard.type('frank')
   await win.keyboard.press('Enter')
   await win.getByRole('button', { name: 'Add item', exact: true }).click()
+  await win.getByRole('menuitem', { name: 'Blank item' }).click()
   await item(1).getByLabel('Item category').selectOption('art')
   await item(1).getByLabel('Item name').fill('Custom Pedal Art')
   await item(1).getByLabel('Item price each').fill('150')

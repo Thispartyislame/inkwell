@@ -81,6 +81,14 @@ export interface Settings extends SettingsInput {
   smtp_password_set: boolean
   setup_completed_at: string | null
   last_backup_at: string | null
+  /** Second copy of each backup (decision 109). Read-only here: the folder is set only by
+   *  backup.pickCopyFolder / stopCopying, never by settings.save. */
+  backup_copy_dir: string | null
+  backup_copy_keep: number
+  backup_copy_last_ok_at: string | null
+  backup_copy_last_error_at: string | null
+  backup_copy_last_error: string | null
+  backup_copy_hint_dismissed: boolean
   updated_at: string
 }
 

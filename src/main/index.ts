@@ -4,10 +4,11 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type Database from 'better-sqlite3'
 import type { MainEvent } from '@shared/ipc'
-import { backupIsDue, createFullBackup, replaceDatabaseFile } from './backup/backup'
+import { backupIsDue, cleanupRestoreLeftovers, swapInRestore } from './backup/backup'
+import { runBackup } from './backup/run'
 import { openDatabase } from './db/connection'
 import { expireQuotes } from './db/repos/quotes'
-import { getSettings, setLastBackupAt } from './db/repos/settings'
+import { getSettings } from './db/repos/settings'
 import { todayIso } from '@shared/dates'
 import { resolveAttachmentUrl } from './files/files'
 import { createHandlers, type MainContext } from './ipc/handlers'
@@ -35,8 +36,7 @@ if (!app.requestSingleInstanceLock()) {
   const runScheduledBackup = async () => {
     try {
       if (!backupIsDue(getSettings(db).last_backup_at)) return
-      const b = await createFullBackup({ db, userData, dir: backupsDir, appVersion: app.getVersion() })
-      setLastBackupAt(db, new Date().toISOString())
+      const b = await runBackup({ db, userData, dir: backupsDir, appVersion: app.getVersion() })
       send({ type: 'backup-done', backup: b })
     } catch (err) {
       console.error('[backup] scheduled backup failed', err)
@@ -134,6 +134,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     fs.mkdirSync(userData, { recursive: true })
+    cleanupRestoreLeftovers(userData)
     db = openDatabase(dbPath)
 
     protocol.handle('inkwell-file', (req) => {
@@ -154,18 +155,18 @@ if (!app.requestSingleInstanceLock()) {
       dbPath,
       backupsDir,
       window: () => mainWindow,
-      restartWithDatabase: (file) => {
-        // `file` is a staged copy (see restoreFrom); it is consumed here.
-        if (!fs.existsSync(file)) throw new Error('The backup file to restore is missing.')
-        db.close()
-        try {
-          replaceDatabaseFile(file, dbPath)
-        } catch (err) {
-          // keep the app usable on the current data
-          db = openDatabase(dbPath)
-          throw err
-        }
-        fs.rmSync(file, { force: true })
+      restartWithRestore: (staged) => {
+        // `staged` comes from stageBackup (see restoreFrom); it is consumed here. On failure
+        // the attachments rename is undone and the database reopened (decision 110).
+        swapInRestore({
+          staged,
+          dbFile: dbPath,
+          attachmentsDir: path.join(userData, 'attachments'),
+          closeDb: () => db.close(),
+          reopenDb: () => {
+            db = openDatabase(dbPath)
+          }
+        })
         app.relaunch()
         app.exit(0)
       }

@@ -35,8 +35,22 @@ cost. Price it with **One unit price** or **Quantity price breaks** (e.g. 1+ $4.
 **Fill prices from cost** sets prices from a target margin (optionally a few points lower per
 break), rounded the way your pricing settings round. The list shows cost, price ("from $3.75"
 when there are breaks) and margin. **Archive** hides a product you no longer sell; **Delete**
-removes one you never used (one that is on a quote or invoice is archived instead). Picking
-saved products in the quote builder and invoice editor is the next step and not built yet.
+removes one you never used (one that is on a quote or invoice is archived instead).
+
+**Using saved products.** In the quote builder or invoice editor, **Add item → From saved
+products…** opens a search: type to filter, arrows to move, Enter to add (or pick **Blank
+item**). The item gets a copy of the product, priced for its quantity from the price breaks, and
+a small "From saved product" note. While you haven't typed the price yourself, changing the
+quantity re-applies the matching break (12 → $8.00, 24 → $6.50); once you type a price, it
+stays put and the item shows **Price set by hand · reset to product price**. **Save as product**
+on any item card adds it to your products (one unit price, the item's price), or, for an item
+that came from a product, updates that product after you confirm. Editing, archiving or
+deleting a product never changes a quote or invoice already made, and archived products aren't
+offered when adding items.
+
+**Search** (the box at the top, or Ctrl/Cmd+K) also finds saved products (opens them in
+Catalog → Products) and quotes and invoices by the name, description or decoration of an item
+on them.
 
 **Hats** are garment lines: pick a hat garment (or set *Garment type* to Hat) and sizes start at
 **OSFA**. Fitted (7 1/4) and stretch-fit (S/M, L/XL) sizes work too, the hat locations (front,
@@ -200,14 +214,25 @@ Inside it:
 - **Settings → Backups → Back up now** makes one immediately.
 - Older database-only backups (`inkwell-….db`, from earlier versions) stay in the list and can
   still be restored until 14 newer full backups exist.
-- **Restore data** (from the list, or **Restore from file…** for a backup you copied elsewhere)
-  checks the file, saves a `before restore` full backup of your current data, swaps the database
-  and restarts the app. Nothing is lost if you restore the wrong one: restore the
-  `before restore` backup. For now a `.zip` restores your data but leaves attachment files on
-  the computer as they are; if some are missing (e.g. on a new computer), open the `.zip` with
-  any unzip tool and copy its `attachments` folder into the data folder.
-- For off-computer safety, copy the newest `.zip` to a USB drive or a synced cloud folder now
-  and then.
+- **Second copy**: Settings → Backups → **Also copy backups to…** picks a folder on a USB drive or
+  a folder that OneDrive, Dropbox or Google Drive keeps in sync. After every backup (daily,
+  Back up now, before a restore) the `.zip` is also copied there, and only the newest 10 (you
+  can change this) of Inkwell's backups are kept there; nothing else in that folder is touched.
+  Inkwell only writes files there: no cloud accounts or sign-in. If the drive is unplugged or the
+  copy fails, the backup on this computer is still made, and Settings and the dashboard show a
+  warning (also when nothing has been copied for 7 days). **Stop copying** turns it off.
+- **Restore** (from the list, or **Restore from file…** for a `.zip` or `.db` from anywhere, e.g.
+  the USB drive or cloud folder on a new computer) checks the file, saves a `before restore`
+  full backup of your current data and files, then replaces the database and the
+  `attachments/` folder with the ones in the backup and restarts the app. Files added since
+  that backup are removed. Nothing is lost if you restore the wrong one: restore the
+  `before restore` backup. Older `.db` backups restore the data only and leave attachment files
+  as they are.
+  If the computer crashes or loses power in the middle of a restore, the next start finishes it
+  or puts your current data and files back; it never throws your files away.
+- **Moving to a new computer**: install Inkwell, then Settings → Backups → Restore from file… and
+  pick your newest `.zip`. Enter the email password again in Settings → Email afterwards: it is
+  stored encrypted for one computer only.
 
 ## Project layout
 

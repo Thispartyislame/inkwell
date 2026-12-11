@@ -23,7 +23,7 @@ const TABLES = {
 const LINE = { bool: ['customer_supplied', 'is_dark'], json: ['garment', 'costs', 'overrides', 'calculated'] } as const
 const IMPRINT = { bool: ['underbase', 'new_digitizing', 'is_reorder'], json: ['specialty'] } as const
 const FEE = { bool: ['taxable'] } as const
-const ITEM = { bool: ['taxable'] } as const
+const ITEM = { bool: ['taxable', 'price_manual'], json: ['price_breaks'] } as const
 
 export function loadChildren(db: DB, kind: DocKind, id: number): { lines: QuoteLine[]; items: QuoteItem[]; fees: QuoteFee[] } {
   const t = TABLES[kind]
@@ -67,7 +67,10 @@ export function loadChildren(db: DB, kind: DocKind, id: number): { lines: QuoteL
       qty: x.qty as number,
       unit_price_cents: x.unit_price_cents as number,
       unit_cost_cents: (x.unit_cost_cents as number | null) ?? null,
-      taxable: x.taxable as boolean
+      taxable: x.taxable as boolean,
+      product_id: (x.product_id as number | null | undefined) ?? null,
+      price_breaks: (x.price_breaks as QuoteItem['price_breaks']) ?? null,
+      price_manual: x.price_manual === true
     }
   })
   return { lines, items, fees }
@@ -93,7 +96,20 @@ export function writeChildren(db: DB, kind: DocKind, id: number, lines: QuoteLin
     sizes.forEach((s, j) => insSize.run(lineId, s.size, s.qty, j))
     imprints.forEach((imp, j) => insert(db, t.imprints, { ...toRow(imp as unknown as Record<string, unknown>, IMPRINT), line_item_id: lineId, sort_order: j }))
   })
-  items.forEach((x, i) => insert(db, t.items, { ...toRow(x as unknown as Record<string, unknown>, ITEM), [t.fk]: id, sort_order: i, total_cents: b.items[i]?.total_cents ?? x.qty * x.unit_price_cents }))
+  // A product deleted while the document was open (only never-used products are deleted) just
+  // unlinks the line: it keeps its own copy of everything.
+  const productExists = (pid: number) => db.prepare('SELECT 1 FROM products WHERE id = ?').pluck().get(pid) != null
+  items.forEach((x, i) =>
+    insert(db, t.items, {
+      ...toRow(x as unknown as Record<string, unknown>, ITEM),
+      product_id: x.product_id != null && productExists(x.product_id) ? x.product_id : null,
+      price_breaks: x.price_breaks?.length ? JSON.stringify(x.price_breaks) : null,
+      price_manual: x.price_manual ? 1 : 0,
+      [t.fk]: id,
+      sort_order: i,
+      total_cents: b.items[i]?.total_cents ?? x.qty * x.unit_price_cents
+    })
+  )
   fees.forEach((f, i) => insert(db, t.fees, { ...toRow(f as unknown as Record<string, unknown>, FEE), [t.fk]: id, sort_order: i }))
 }
 

@@ -1,11 +1,12 @@
 import { Archive, ArchiveRestore, Copy, Package, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { bpToPercentString, formatMoney } from '@shared/money'
 import { marginRange, priceLabel, type Product } from '@shared/products'
 import { ITEM_CATEGORIES, ITEM_CATEGORY_LABELS } from '@shared/quote'
-import { useAsync } from '../../components/toast'
-import { Badge, Button, Checkbox, EmptyState, Input, Loading, Select, Table, Td, Th } from '../../components/ui'
-import { api } from '../../lib/api'
+import { useAsync, useToast } from '../../components/toast'
+import { Badge, Button, Checkbox, EmptyState, Input, Loading, Notice, Select, Table, Td, Th } from '../../components/ui'
+import { api, errorMessage } from '../../lib/api'
 import { useInvalidate, useProducts } from '../../lib/queries'
 import { ProductEditorDialog } from './ProductEditor'
 
@@ -23,8 +24,24 @@ export function ProductsTab() {
   const [editing, setEditing] = useState<Product | null | undefined>(undefined)
   const run = useAsync()
   const invalidate = useInvalidate()
-  const { data, isLoading } = useProducts({ search, category: category || undefined, includeArchived: archived })
+  const { data, isLoading, isError, error, refetch } = useProducts({ search, category: category || undefined, includeArchived: archived })
   const filtered = !!(search.trim() || category)
+  const toast = useToast()
+
+  // ?open=<id> (from global search) or ?open=new (command palette) opens the editor
+  const [params, setParams] = useSearchParams()
+  const openParam = params.get('open')
+  useEffect(() => {
+    if (!openParam) return
+    setParams({}, { replace: true })
+    if (openParam === 'new') return setEditing(null)
+    const id = Number(openParam)
+    if (Number.isInteger(id) && id > 0)
+      api.products
+        .get(id)
+        .then(setEditing)
+        .catch((e) => toast.error(e))
+  }, [openParam])
 
   const act = (fn: () => Promise<unknown>, msg: string) =>
     run(async () => {
@@ -52,6 +69,15 @@ export function ProductsTab() {
       </div>
       {isLoading ? (
         <Loading />
+      ) : isError ? (
+        <Notice tone="red">
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <span>Couldn’t load saved products: {errorMessage(error)}</span>
+            <Button size="sm" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          </div>
+        </Notice>
       ) : !data?.length ? (
         <EmptyState
           icon={<Package className="size-8" />}

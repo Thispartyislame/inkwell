@@ -1,12 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CalendarClock, Clock, FileText, Plus, Receipt, Wallet } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, CalendarClock, Clock, FileText, HardDriveDownload, Plus, Receipt, Wallet, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { copyWarning } from '@shared/backup-copy'
 import { addDays, formatDate, todayIso } from '@shared/dates'
 import { formatMoney } from '@shared/money'
 import { isProductionStatus, PRODUCTION_LABELS } from '@shared/production'
 import type { DashboardItem } from '@shared/reports'
-import { Badge, Button, Card, cx, Loading, PageHeader } from '../../components/ui'
+import { Badge, Button, Card, cx, Loading, Notice, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useSettings } from '../../lib/queries'
 import { useNewInvoice } from '../invoices/InvoicesList'
@@ -81,6 +82,48 @@ function GettingStarted() {
   )
 }
 
+/**
+ * Backup safety on the dashboard (decision 109): a warning when the second copy failed or is
+ * stale, else a one-time, dismissible hint to set one up.
+ */
+function BackupCopyNotice() {
+  const { data: s } = useSettings()
+  const qc = useQueryClient()
+  if (!s) return null
+  const w = copyWarning(s)
+  if (w)
+    return (
+      <Notice tone="amber" className="mb-5">
+        <span data-testid="backup-copy-warning">
+          {w.kind === 'failed' ? 'Your last backup could not be copied to your backup folder.' : w.kind === 'stale' ? w.message : 'No backup has been copied to your backup folder yet.'}{' '}
+          <Link to="/settings/backups" className="font-medium underline">
+            Check Settings → Backups
+          </Link>
+        </span>
+      </Notice>
+    )
+  if (s.backup_copy_dir || s.backup_copy_hint_dismissed || !s.setup_completed_at) return null
+  const dismiss = () =>
+    void api.backup.dismissCopyHint().then(
+      (n) => qc.setQueryData(['settings'], n),
+      () => {}
+    )
+  return (
+    <div className="mb-5 flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+      <HardDriveDownload className="size-4 shrink-0 text-slate-400" />
+      <span className="flex-1">
+        Keep a copy of your backups on a USB drive or cloud folder.{' '}
+        <Link to="/settings/backups" className="font-medium text-accent hover:underline">
+          Set it up
+        </Link>
+      </span>
+      <button type="button" onClick={dismiss} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800" aria-label="Dismiss backup tip">
+        <X className="size-4" />
+      </button>
+    </div>
+  )
+}
+
 export function Dashboard() {
   const { data: s } = useSettings()
   const { data: d, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: () => api.reports.dashboard(), staleTime: 0, refetchOnMount: 'always' })
@@ -114,6 +157,7 @@ export function Dashboard() {
         <Stat icon={<Receipt className="size-4" />} label="Sales this month" value={formatMoney(d.sales.this_month_cents)} sub={<Change now={d.sales.this_month_cents} before={d.sales.last_month_to_date_cents} />} to="/reports" />
       </div>
 
+      <BackupCopyNotice />
       {firstRun && <GettingStarted />}
 
       <div className="grid grid-cols-2 gap-5">

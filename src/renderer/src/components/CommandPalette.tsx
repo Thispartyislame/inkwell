@@ -1,9 +1,11 @@
 import * as RDialog from '@radix-ui/react-dialog'
+import { useQueryClient } from '@tanstack/react-query'
 import { BarChart3, Calculator, DatabaseBackup, Factory, FileText, LayoutDashboard, Package, Plus, Receipt, Search, Settings, Shirt, Users } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import type { SearchResult } from '@shared/ipc'
 import { api } from '../lib/api'
+import { searchResultPath, SearchResultIcon } from '../lib/search'
 import { useToast } from './toast'
 import { cx } from './ui'
 
@@ -22,6 +24,7 @@ export function CommandPalette({ open, onOpenChange, actions }: { open: boolean;
   const [active, setActive] = useState(0)
   const navigate = useNavigate()
   const toast = useToast()
+  const qc = useQueryClient()
   const go = (to: string) => () => navigate(to)
 
   const commands: Item[] = useMemo(
@@ -30,6 +33,7 @@ export function CommandPalette({ open, onOpenChange, actions }: { open: boolean;
       { id: 'new-invoice', label: 'New invoice', icon: <Plus className="size-4" />, run: actions.newInvoice },
       { id: 'new-customer', label: 'New customer', icon: <Plus className="size-4" />, run: go('/customers/new') },
       { id: 'new-garment', label: 'New garment', icon: <Plus className="size-4" />, run: go('/catalog/new') },
+      { id: 'new-product', label: 'New saved product', icon: <Plus className="size-4" />, run: go('/catalog/products?open=new') },
       { id: 'dashboard', label: 'Go to Dashboard', icon: <LayoutDashboard className="size-4" />, run: go('/') },
       { id: 'quotes', label: 'Go to Quotes', icon: <FileText className="size-4" />, run: go('/quotes') },
       { id: 'invoices', label: 'Go to Invoices', icon: <Receipt className="size-4" />, run: go('/invoices') },
@@ -38,6 +42,7 @@ export function CommandPalette({ open, onOpenChange, actions }: { open: boolean;
       { id: 'garment-order', label: 'Garment order list', icon: <Package className="size-4" />, run: go('/production/garment-order') },
       { id: 'customers', label: 'Go to Customers', icon: <Users className="size-4" />, run: go('/customers') },
       { id: 'catalog', label: 'Go to Catalog', icon: <Shirt className="size-4" />, run: go('/catalog') },
+      { id: 'products', label: 'Saved products', icon: <Package className="size-4" />, run: go('/catalog/products') },
       { id: 'pricing', label: 'Pricing matrices and rules', icon: <Calculator className="size-4" />, run: go('/pricing') },
       { id: 'reports', label: 'Reports', icon: <BarChart3 className="size-4" />, run: go('/reports') },
       { id: 'tax', label: 'Sales tax report', icon: <BarChart3 className="size-4" />, run: go('/reports/tax') },
@@ -49,7 +54,12 @@ export function CommandPalette({ open, onOpenChange, actions }: { open: boolean;
         run: () =>
           void api.backup
             .now()
-            .then(() => toast.success('Backup saved'))
+            .then((b) => {
+              void qc.invalidateQueries({ queryKey: ['backups'] })
+              void qc.invalidateQueries({ queryKey: ['settings'] })
+              if (b.second_copy && !b.second_copy.ok) toast.error(new Error(`Backup saved on this computer, but copying it to your backup folder failed: ${b.second_copy.error}`))
+              else toast.success('Backup saved')
+            })
             .catch(toast.error)
       }
     ],
@@ -77,9 +87,7 @@ export function CommandPalette({ open, onOpenChange, actions }: { open: boolean;
 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const matching = commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)))
-  const icon = (k: SearchResult['kind']) => (k === 'customer' ? <Users className="size-4" /> : k === 'quote' ? <FileText className="size-4" /> : k === 'invoice' ? <Receipt className="size-4" /> : <Shirt className="size-4" />)
-  const path = (r: SearchResult) => (r.kind === 'customer' ? `/customers/${r.id}` : r.kind === 'quote' ? `/quotes/${r.id}` : r.kind === 'invoice' ? `/invoices/${r.id}` : `/catalog/${r.id}`)
-  const items: Item[] = [...results.map((r) => ({ id: `${r.kind}-${r.id}`, label: r.title, hint: r.subtitle, icon: icon(r.kind), run: go(path(r)) })), ...matching]
+  const items: Item[] = [...results.map((r) => ({ id: `${r.kind}-${r.id}`, label: r.title, hint: r.subtitle, icon: <SearchResultIcon kind={r.kind} />, run: go(searchResultPath(r)) })), ...matching]
 
   const pick = (i: Item | undefined) => {
     if (!i) return

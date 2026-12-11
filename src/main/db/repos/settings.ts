@@ -2,10 +2,11 @@ import type Database from 'better-sqlite3'
 import type { SetupInput } from '@shared/ipc'
 import { formatDocNumber } from '@shared/numbering'
 import { SettingsSchema, type Settings, type SettingsInput } from '@shared/schemas'
+import { MAX_COPY_KEEP } from '@shared/backup-copy'
 import { parseOrThrow, UserError } from '../errors'
 import { fromRow, now, toRow, update } from '../rows'
 
-const SPEC = { bool: ['combine_quantities', 'smtp_secure'] } as const
+const SPEC = { bool: ['combine_quantities', 'smtp_secure', 'backup_copy_hint_dismissed'] } as const
 
 export function getSettings(db: Database.Database): Settings {
   const row = db.prepare('SELECT * FROM settings WHERE id = 1').get() as Record<string, unknown>
@@ -63,6 +64,37 @@ export function getSmtpPasswordEnc(db: Database.Database): Buffer | null {
 
 export function setLastBackupAt(db: Database.Database, iso: string): void {
   db.prepare('UPDATE settings SET last_backup_at = ? WHERE id = 1').run(iso)
+}
+
+/**
+ * Second-copy folder (decision 109). Only the folder picker and "Stop copying" call this;
+ * settings.save never writes it. A new folder starts with a clean status.
+ */
+export function setBackupCopyDir(db: Database.Database, dir: string | null): Settings {
+  // updated_at is left alone on purpose: the settings form is keyed by it, and changing the
+  // backup folder must not throw away unsaved edits on the other tabs.
+  db.prepare(
+    `UPDATE settings SET backup_copy_dir = ?, backup_copy_last_ok_at = NULL, backup_copy_last_error_at = NULL,
+     backup_copy_last_error = NULL WHERE id = 1`
+  ).run(dir)
+  return getSettings(db)
+}
+
+export function setBackupCopyKeep(db: Database.Database, keep: number): Settings {
+  if (!Number.isInteger(keep) || keep < 1 || keep > MAX_COPY_KEEP) throw new UserError(`Keep between 1 and ${MAX_COPY_KEEP} backups there`)
+  db.prepare('UPDATE settings SET backup_copy_keep = ? WHERE id = 1').run(keep)
+  return getSettings(db)
+}
+
+/** Record the outcome of copying a backup to the second folder. */
+export function recordBackupCopy(db: Database.Database, at: string, error: string | null): void {
+  if (error === null) db.prepare('UPDATE settings SET backup_copy_last_ok_at = ? WHERE id = 1').run(at)
+  else db.prepare('UPDATE settings SET backup_copy_last_error_at = ?, backup_copy_last_error = ? WHERE id = 1').run(at, error.slice(0, 300))
+}
+
+export function dismissBackupCopyHint(db: Database.Database): Settings {
+  db.prepare('UPDATE settings SET backup_copy_hint_dismissed = 1 WHERE id = 1').run()
+  return getSettings(db)
 }
 
 /**

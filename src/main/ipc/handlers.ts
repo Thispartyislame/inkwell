@@ -3,7 +3,8 @@ import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ApiImpl } from '@shared/ipc'
-import { createFullBackup, listBackups, stageBackup } from '../backup/backup'
+import { checkCopyFolder, listBackups, RESTORE_STAGING, stageBackup, type StagedRestore } from '../backup/backup'
+import { runBackup, secondCopy } from '../backup/run'
 import { UserError } from '../db/errors'
 import { MIGRATIONS, schemaVersion } from '../db/migrate'
 import { addAttachment, deleteAttachmentRow, findAttachment, getAttachment } from '../db/repos/attachments'
@@ -22,7 +23,16 @@ import { duplicateProduct, getProduct, listProducts, removeProduct, saveProduct,
 import { duplicateGarment, getGarment, importGarments, listGarments, saveGarment, setGarmentArchived } from '../db/repos/garments'
 import * as pricing from '../db/repos/pricing'
 import { globalSearch } from '../db/repos/search'
-import { completeSetup, getSettings, saveSettings, setLastBackupAt, setLogoPath, setSmtpPasswordEnc } from '../db/repos/settings'
+import {
+  completeSetup,
+  dismissBackupCopyHint,
+  getSettings,
+  saveSettings,
+  setBackupCopyDir,
+  setBackupCopyKeep,
+  setLogoPath,
+  setSmtpPasswordEnc
+} from '../db/repos/settings'
 import { removeStoredFile, resolveInside, storeFile } from '../files/files'
 import { createDocumentHandlers } from './quotes'
 import { createReportHandlers } from './reports'
@@ -34,13 +44,13 @@ export interface MainContext {
   dbPath: string
   backupsDir: string
   window(): BrowserWindow | null
-  /** close the DB, swap in a backup file and relaunch */
-  restartWithDatabase(file: string): void
+  /** close the DB, swap in a staged restore (database and attachments) and relaunch */
+  restartWithRestore(staged: StagedRestore): void
 }
 
-async function pickFile(ctx: MainContext, title: string, filters: Electron.FileFilter[]): Promise<string | null> {
+async function pickFile(ctx: MainContext, title: string, filters: Electron.FileFilter[], defaultPath?: string): Promise<string | null> {
   const win = ctx.window()
-  const opts: Electron.OpenDialogOptions = { title, properties: ['openFile'], filters }
+  const opts: Electron.OpenDialogOptions = { title, properties: ['openFile'], filters, ...(defaultPath ? { defaultPath } : {}) }
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
 }
@@ -48,23 +58,19 @@ async function pickFile(ctx: MainContext, title: string, filters: Electron.FileF
 export function createHandlers(ctx: MainContext): ApiImpl {
   const db = () => ctx.db
 
-  const doBackup = async (label = '') => {
-    const b = await createFullBackup({ db: db(), userData: ctx.userData, dir: ctx.backupsDir, appVersion: app.getVersion(), label })
-    setLastBackupAt(db(), new Date().toISOString())
-    return b
-  }
+  const doBackup = (label = '') => runBackup({ db: db(), userData: ctx.userData, dir: ctx.backupsDir, appVersion: app.getVersion(), label })
 
   const restoreFrom = async (file: string) => {
-    // Stage a validated copy first: the safety backup below prunes old backups, which can
-    // include the very file being restored (the oldest one). From a full backup (.zip) only
-    // the database is restored for now; attachment files stay as they are (decision 106).
-    const staged = await stageBackup(file, path.join(ctx.userData, 'restore-pending.db'), MIGRATIONS[MIGRATIONS.length - 1].version)
+    // Stage a validated copy first (database, and attachments from a .zip): the safety backup
+    // below prunes old backups, which can include the very file being restored (the oldest
+    // one), and nothing live is touched until everything checked out (decision 110).
+    const staged = await stageBackup(file, path.join(ctx.userData, RESTORE_STAGING), MIGRATIONS[MIGRATIONS.length - 1].version)
     try {
-      // Safety net: keep the current data before replacing it.
+      // Safety net: keep the current data and files before replacing them.
       await doBackup('before restore')
-      ctx.restartWithDatabase(staged)
+      ctx.restartWithRestore(staged)
     } catch (err) {
-      fs.rmSync(staged, { force: true })
+      fs.rmSync(staged.dir, { recursive: true, force: true })
       throw err
     }
     return { restarting: true }
@@ -205,7 +211,9 @@ export function createHandlers(ctx: MainContext): ApiImpl {
       list: () => listBackups(ctx.backupsDir),
       now: () => doBackup(),
       pickAndRestore: async () => {
-        const file = await pickFile(ctx, 'Restore from backup', [{ name: 'Inkwell backup', extensions: ['zip', 'db', 'sqlite'] }])
+        // a .zip or .db from anywhere: e.g. the USB drive or cloud folder on a new computer
+        const copyDir = getSettings(db()).backup_copy_dir
+        const file = await pickFile(ctx, 'Restore from backup', [{ name: 'Inkwell backup', extensions: ['zip', 'db', 'sqlite'] }], copyDir && fs.existsSync(copyDir) ? copyDir : undefined)
         return file ? restoreFrom(file) : null
       },
       restore: (file) => {
@@ -215,7 +223,34 @@ export function createHandlers(ctx: MainContext): ApiImpl {
       reveal: () => {
         fs.mkdirSync(ctx.backupsDir, { recursive: true })
         void shell.openPath(ctx.backupsDir)
-      }
+      },
+      pickCopyFolder: async () => {
+        const win = ctx.window()
+        const cur = getSettings(db()).backup_copy_dir
+        const opts: Electron.OpenDialogOptions = {
+          title: 'Also copy backups to…',
+          buttonLabel: 'Copy backups here',
+          properties: ['openDirectory', 'createDirectory'],
+          ...(cur && fs.existsSync(cur) ? { defaultPath: cur } : {})
+        }
+        const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+        if (r.canceled || !r.filePaths[0]) return null
+        const dir = checkCopyFolder(r.filePaths[0], ctx.userData)
+        setBackupCopyDir(db(), dir)
+        // copy the newest full backup now, so the folder isn't empty until tomorrow
+        const newest = listBackups(ctx.backupsDir).find((b) => b.kind === 'full')
+        if (newest) await secondCopy(db(), newest)
+        return getSettings(db())
+      },
+      stopCopying: () => setBackupCopyDir(db(), null),
+      setCopyKeep: (keep) => setBackupCopyKeep(db(), keep),
+      revealCopyFolder: () => {
+        const dir = getSettings(db()).backup_copy_dir
+        if (!dir) return
+        if (!fs.existsSync(dir)) throw new UserError('That folder isn’t there right now. Is the drive plugged in?')
+        void shell.openPath(dir)
+      },
+      dismissCopyHint: () => dismissBackupCopyHint(db())
     },
 
     search: {

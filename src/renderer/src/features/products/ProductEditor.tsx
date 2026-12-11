@@ -84,6 +84,25 @@ function EditorBody({ product, close, onOpenProduct }: { product: Product | null
       await invalidate('products')
     }, msg)
 
+  /** Unsaved edits are saved first (and must be valid), so the copy has them and nothing is dropped. */
+  const duplicate = async () => {
+    if (!product) return
+    let data: ProductInput | null = null
+    if (f.dirty) {
+      data = f.validate(ProductSchema, { ...v, id: product.id })
+      if (!data) return toast.error(new Error('Fix the highlighted fields first: your changes are saved before duplicating'))
+    }
+    setBusy(true)
+    await action(
+      async () => {
+        if (data) await api.products.save(data).catch((err) => (f.fail(err), Promise.reject(err)))
+        onOpenProduct(await api.products.duplicate(product.id))
+      },
+      data ? 'Changes saved and product duplicated' : 'Product duplicated'
+    )
+    setBusy(false)
+  }
+
   const targetTooHigh = target >= MAX_TARGET_MARGIN_BP
 
   return (
@@ -219,7 +238,7 @@ function EditorBody({ product, close, onOpenProduct }: { product: Product | null
       <div className="sticky -bottom-4 z-10 -mx-5 -mb-4 flex items-center gap-2 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
         {product && (
           <>
-            <Button icon={<Copy className="size-4" />} onClick={() => void action(async () => onOpenProduct(await api.products.duplicate(product.id)), 'Product duplicated')}>
+            <Button icon={<Copy className="size-4" />} title={f.dirty ? 'Saves your changes, then makes a copy' : 'Make a copy'} onClick={() => void duplicate()}>
               Duplicate
             </Button>
             {product.archived_at ? (

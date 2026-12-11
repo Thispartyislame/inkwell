@@ -398,3 +398,104 @@ Choices not dictated by `docs/BUILD_PROMPT.md`. Newest at the bottom.
     nearest nickel/quarter may land a little under the target margin, but if it would land
     under the cost (e.g. 3¢ cost → $0.00, or 0% margin on $1.10 → $1.00) the price goes up to
     the next step at or above the cost.
+109. **Second copy of every backup in a folder the user picks** (Phase 7). For a USB drive or a
+    folder synced by OneDrive / Dropbox / Google Drive: the app only writes files there, no cloud
+    APIs or accounts. Stored in `settings` (migration 011): `backup_copy_dir`, `backup_copy_keep`
+    (default 10, 1–100), last success time, last failure time + short reason, and whether the
+    dashboard hint was dismissed. The folder is set only by `backup.pickCopyFolder` (the system
+    folder picker) and cleared by `backup.stopCopying`; `settings.save` never writes these
+    columns (zod strips them), and these setters don't bump `updated_at`, so the settings form
+    (keyed by it) keeps unsaved edits. The folder must not be the data folder or inside it
+    (pruning there could reach `backups/`; restore renames `attachments/`). After every backup
+    (daily, Back up now, before restore; one `runBackup` path) the zip is copied there under a
+    `.inkwell-tmp-*` name, its size checked, then renamed; then only files named exactly like
+    our full backups are pruned to the newest N (plus our own day-old temp files). The folder is
+    never created (an unplugged drive must not become a folder on the system disk). A missing,
+    unwritable or full folder, or a copy that fails midway, never fails the backup: the temp
+    file is removed and the time and a short reason are recorded. Picking a folder copies the
+    newest backup there at once. Warning (`copyWarning`, shared): the last attempt failed
+    (failure newer than the last success), or the last success is older than 7 days, or a folder
+    is set and nothing was ever copied. Settings → Backups shows the folder, last backup, last
+    copy, the last failure and the warning; the dashboard shows a one-line warning linking to
+    Settings → Backups, or else, while no folder is set, a dismissible one-time hint. The
+    second-copy settings travel with the data on restore (they are in the database).
+110. **Full restore from a .zip: data and files** (Phase 7; replaces the stop-gap of decision
+    106). `stageBackup` empties `userData/restore-pending`, then extracts only `manifest.json`,
+    `inkwell.db` and `attachments/**`. Every entry name is checked (yauzl already refuses
+    absolute and `..` names; we also refuse `.`/empty segments, backslashes, colons, control
+    characters), every destination is resolved inside the staging folder, files are created
+    with `wx` (never overwriting or following anything) in folders we create, and link or
+    special-file entries reject the whole zip. The manifest's format, format version and
+    attachment count must match; the database passes the same checks as a .db backup (tables,
+    `quick_check`, schema not newer). Then the safety "before restore" full backup, then
+    `swapInRestore`: close the database, rename `attachments/` aside, move the staged one in,
+    replace the database file; if anything fails the attachments rename is undone and the
+    database reopened, so the app stays on the current data. The old folder is removed only
+    after success; leftovers of an interrupted restore are removed at the next start. A .zip
+    with no attachments leaves an empty `attachments/` (files added since are removed, as the
+    dialog says); a .db backup restores the database only. The list button is "Restore" for
+    both kinds; "Restore from file…" takes a .zip or .db from anywhere (it opens in the
+    second-copy folder when one is set) and the dialog says the email password must be entered
+    again on a different computer (safeStorage is per computer; an undecryptable password reads
+    as not set).
+111. **Item lines from saved products** (Phase 7; completes 104). "Add item" is a menu: "From
+    saved products…" (a dialog: type to filter over name, SKU, supplier, description,
+    decoration and category; arrows; Enter or click adds; archived products are never offered)
+    or "Blank item". Picking copies category, name, description, decoration, cost, taxable and
+    the price for the line's quantity into the line and stores `product_id`; the quote and
+    invoice repos now write it, so `products.remove` archives a product that is on any saved
+    line. `QuoteItemSchema` gains optional `product_id`, `price_breaks` and `price_manual`
+    (older edits without them save as an unlinked line); they load on every item and travel with
+    revise, duplicate, reorder and convert (all copy the loaded items). If a product is deleted
+    while a draft that picked it is open (possible only while nothing saved uses it), saving just
+    stores the line unlinked instead of failing the foreign key.
+112. **The line keeps its own copy of the price breaks; a typed price wins** (Phase 7). Migration
+    012 adds `price_breaks` (JSON, null for blank items) and `price_manual` to `quote_items` and
+    `invoice_items`. While `price_manual` is false, changing the quantity re-applies the matching
+    break from the line's copy (not the live product), so editing, archiving or deleting the
+    product never changes a quote or invoice, even when its quantity is changed later. Typing a
+    different price sets `price_manual`; the card then shows "Price set by hand · reset to
+    product price", and reset applies the break for the current quantity. "Save as product" on
+    a blank line creates a product with one unit price (the line's price) and links the line; on
+    a linked line it offers, after a confirm, to update that product: name, category,
+    description, decoration, cost and taxable from the line; a single-price product takes the
+    line's price, one with breaks keeps its breaks; supplier, SKU and notes stay. A link to a
+    product deleted since makes a new product. Linking copies the product's breaks; the price
+    counts as set by hand only if it differs from the matching break.
+113. **Global search finds saved products and item lines** (Phase 7). Products match like the
+    products list (every word over name, SKU, supplier, description, decoration); archived ones
+    are listed after active ones and marked "archived"; a hit opens the product's editor at
+    `/catalog/products?open=<id>` (the command palette also gets "New saved product" →
+    `?open=new` and "Saved products"). Quotes and invoices also match when every word appears in
+    one item line's name, description or decoration, with the same visibility as the lists (not
+    archived; the latest quote revision only); such a hit says "Item: <name>", and a document
+    already found by number, job or customer is not listed twice. The search box and the palette
+    share one result→route helper.
+114. **Products UI review fixes** (Phase 7). Duplicate in the product dialog saves unsaved edits
+    first (validating them; if invalid, the errors show and nothing is copied) instead of
+    copying the last saved version and dropping the edits. The products list shows an error
+    with "Try again" when loading fails, not the "No saved products yet" empty state.
+115. **An interrupted restore is finished or undone from a journal, never by deleting the
+    user's files** (Phase 7 review fix; amends 110). Before the swap starts, `swapInRestore`
+    writes `userData/restore-journal.json` atomically (temp + fsync + rename) with the live,
+    staged and set-aside paths. The journal is removed only once the swap succeeded, or once a
+    failed swap was fully undone; the folder set aside is deleted only after that. At the next
+    start, before the database opens, `cleanupRestoreLeftovers` reads a journal it finds: if the
+    live database is byte-for-byte the staged one, the restore went through and only clean-up is
+    left (the restored files are moved in if they aren't yet); otherwise whatever is in
+    `attachments/` came from the backup and the folder set aside goes back in its place. If that
+    fails too, the journal and the folder stay for the next start. Without a journal, a folder
+    set aside is a leftover of a finished restore and is removed. Before this, a crash between
+    the rename and the database swap, or an undo that failed (a file locked on Windows), left
+    the user's only current files in `attachments-before-restore-*`, which the next start
+    deleted. Renames during a restore and into the second-copy folder are retried for a few
+    seconds on EPERM / EBUSY / EACCES (Windows antivirus, indexer or a sync client holding a
+    file); a failed database replace removes its `.restoring` temp file. The second-copy folder
+    check also compares real paths, so a link, junction or alias to the data folder (or its
+    backups folder) is refused like the folder itself.
+116. **Product ids are never reused** (Phase 7 review fix). `products.id` had no AUTOINCREMENT,
+    so SQLite gave a new product the id of the newest one if that was just deleted. A draft
+    still holding the deleted product (decision 111) then saved its line linked to the new,
+    unrelated product, and its "Save as product" offered to overwrite that product. Migration
+    013 rebuilds `products` with `INTEGER PRIMARY KEY AUTOINCREMENT` (same columns, rows and
+    index; the item lines' `REFERENCES products(id) ON DELETE SET NULL` still applies).

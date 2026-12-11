@@ -50,6 +50,8 @@ export interface BackupInfo {
   created_at: string
   /** full: .zip with database, attachments and logo; database: older .db backup (database only) */
   kind: 'full' | 'database'
+  /** set on a backup just made when a second-copy folder is set (decision 109) */
+  second_copy?: { ok: true } | { ok: false; error: string }
 }
 
 export interface CustomerFilter {
@@ -85,7 +87,7 @@ export interface ImportResult {
 }
 
 export interface SearchResult {
-  kind: 'customer' | 'garment' | 'quote' | 'invoice'
+  kind: 'customer' | 'garment' | 'quote' | 'invoice' | 'product'
   id: number
   title: string
   subtitle: string
@@ -234,6 +236,13 @@ export interface Api {
     pickAndRestore(): { restarting: boolean } | null
     restore(path: string): { restarting: boolean }
     reveal(): void
+    /** choose the second-copy folder with the system folder picker (the only way to set it);
+     *  copies the newest backup there right away. null when cancelled. */
+    pickCopyFolder(): Settings | null
+    stopCopying(): Settings
+    setCopyKeep(keep: number): Settings
+    revealCopyFolder(): void
+    dismissCopyHint(): Settings
   }
   search: {
     global(query: string): SearchResult[]
@@ -357,7 +366,7 @@ export const API_METHODS: MethodMap = {
     archiveInk: true,
     restoreInk: true
   },
-  backup: { list: true, now: true, pickAndRestore: true, restore: true, reveal: true },
+  backup: { list: true, now: true, pickAndRestore: true, restore: true, reveal: true, pickCopyFolder: true, stopCopying: true, setCopyKeep: true, revealCopyFolder: true, dismissCopyHint: true },
   search: { global: true },
   quotes: {
     list: true,

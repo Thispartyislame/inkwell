@@ -5,7 +5,20 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import yauzl from 'yauzl'
 import yazl from 'yazl'
-import { backupIsDue, createFullBackup, stageBackup, listBackups, pruneBackups, replaceDatabaseFile, stageRestore, validateBackup } from '../../src/main/backup/backup'
+import {
+  ATTACHMENTS_ASIDE,
+  backupIsDue,
+  cleanupRestoreLeftovers,
+  createFullBackup,
+  listBackups,
+  pruneBackups,
+  replaceDatabaseFile,
+  RESTORE_STAGING,
+  stageBackup,
+  stageRestore,
+  swapInRestore,
+  validateBackup
+} from '../../src/main/backup/backup'
 import { openDatabase } from '../../src/main/db/connection'
 import { schemaVersion } from '../../src/main/db/migrate'
 import { saveCustomer } from '../../src/main/db/repos/customers'
@@ -232,98 +245,397 @@ describe('pruning', () => {
   })
 })
 
-describe('restoring the data from a full backup (.zip)', () => {
-  /** zip with the given entries, written with yazl */
-  const makeZip = (file: string, entries: Record<string, Buffer | string>) =>
-    new Promise<void>((resolve, reject) => {
-      const z = new yazl.ZipFile()
-      for (const [name, data] of Object.entries(entries)) z.addBuffer(Buffer.from(data), name)
-      z.end()
-      z.outputStream.pipe(fs.createWriteStream(file)).on('close', resolve).on('error', reject)
-    })
-  const manifest = (extra: object = {}) => JSON.stringify({ format: 'inkwell-backup', format_version: 1, database: 'inkwell.db', ...extra })
+/** zip with the given entries, written with yazl */
+const makeZip = (file: string, entries: Record<string, Buffer | string | { data: Buffer | string; mode: number }>) =>
+  new Promise<void>((resolve, reject) => {
+    const z = new yazl.ZipFile()
+    for (const [name, data] of Object.entries(entries)) {
+      if (typeof data === 'object' && 'mode' in data) z.addBuffer(Buffer.from(data.data), name, { mode: data.mode })
+      else z.addBuffer(Buffer.from(data), name)
+    }
+    z.end()
+    z.outputStream.pipe(fs.createWriteStream(file)).on('close', resolve).on('error', reject)
+  })
+const manifest = (extra: object = {}) => JSON.stringify({ format: 'inkwell-backup', format_version: 1, database: 'inkwell.db', ...extra })
+/** Replace a same-length name inside a zip's bytes (yazl refuses unsafe names). */
+const patchName = (file: string, from: string, to: string) => {
+  expect(from.length).toBe(to.length)
+  const buf = fs.readFileSync(file)
+  fs.writeFileSync(file, Buffer.from(buf.toString('latin1').split(from).join(to), 'latin1'))
+}
+/** A valid database file, self-contained (no WAL), for hand-made zips. */
+async function dbBytes(): Promise<Buffer> {
+  const db = openDatabase(path.join(dir, 'src.db'))
+  const snap = path.join(dir, 'snap.db')
+  await db.backup(snap)
+  db.close()
+  const s = new Database(snap)
+  s.pragma('journal_mode = DELETE')
+  s.close()
+  const out = fs.readFileSync(snap)
+  for (const f of ['src.db', 'src.db-wal', 'src.db-shm', 'snap.db']) fs.rmSync(path.join(dir, f), { force: true })
+  return out
+}
+/** Relative paths of all files under `root` (posix), sorted. */
+const filesUnder = (root: string): string[] =>
+  fs.existsSync(root)
+    ? (fs.readdirSync(root, { recursive: true }) as string[])
+        .filter((f) => fs.statSync(path.join(root, f)).isFile())
+        .map((f) => f.split(path.sep).join('/'))
+        .sort()
+    : []
 
-  it('stages the database from a full backup and leaves attachments alone', async () => {
-    const dbFile = path.join(dir, 'inkwell.db')
-    const db = openDatabase(dbFile)
-    addCustomer(db, 'In the zip')
-    const b = await full(db, dir)
-    addCustomer(db, 'Added later')
-    const staging = path.join(dir, 'restore-pending.db')
-    expect(await stageBackup(b.path, staging, 999)).toBe(staging)
-    db.close()
-    replaceDatabaseFile(staging, dbFile)
-    const restored = openDatabase(dbFile)
-    expect(listCustomers(restored).map((c) => c.company_name)).toEqual(['In the zip'])
-    restored.close()
-    expect(fs.readdirSync(dir).filter((f) => f.includes('restore-pending'))).toEqual(['restore-pending.db'])
+describe('restoring a full backup (.zip): data and files', () => {
+  /** a live data folder: database, attachments, backups */
+  let userData: string
+  let dbFile: string
+  let attachments: string
+  let db: Database.Database
+  const staging = () => path.join(userData, RESTORE_STAGING)
+  const put = (rel: string, data: string) => {
+    fs.mkdirSync(path.dirname(path.join(attachments, rel)), { recursive: true })
+    fs.writeFileSync(path.join(attachments, rel), data)
+  }
+  const swap = (staged: Awaited<ReturnType<typeof stageBackup>>) =>
+    swapInRestore({
+      staged,
+      dbFile,
+      attachmentsDir: attachments,
+      closeDb: () => db.close(),
+      reopenDb: () => {
+        db = openDatabase(dbFile)
+      }
+    })
+  beforeEach(() => {
+    userData = path.join(dir, 'userData')
+    dbFile = path.join(userData, 'inkwell.db')
+    attachments = path.join(userData, 'attachments')
+    fs.mkdirSync(userData)
+    db = openDatabase(dbFile)
+  })
+  afterEach(() => {
+    try {
+      db.close()
+    } catch {
+      // closed by a swap
+    }
   })
 
-  it('undoes a restore with the "before restore" backup', async () => {
-    const dbFile = path.join(dir, 'inkwell.db')
-    const bdir = path.join(dir, 'backups')
-    let db = openDatabase(dbFile)
-    addCustomer(db, 'Old')
-    const old = await legacyBackup(db, bdir, 'inkwell-2026-11-01_120000.db')
-    addCustomer(db, 'Current')
-    // restore the old .db: stage, safety backup, swap
-    const staged = await stageBackup(old, path.join(dir, 'restore-pending.db'), 999)
-    const safety = await full(db, dir, { label: 'before restore' })
-    db.close()
-    replaceDatabaseFile(staged, dbFile)
-    // oops, wrong one: restore the safety copy
+  it('restores the database and the attachments; files added since are gone', async () => {
+    addCustomer(db, 'In the zip')
+    put('logo/a-logo.png', 'old logo')
+    put('quotes/1/mockup.pdf', 'mockup v1')
+    const b = await full(db, userData)
+    addCustomer(db, 'Added later')
+    put('logo/a-logo.png', 'changed logo')
+    put('quotes/2/new.pdf', 'made after the backup')
+    fs.rmSync(path.join(attachments, 'quotes/1/mockup.pdf'))
+
+    const staged = await stageBackup(b.path, staging(), 999)
+    expect(staged.attachment_count).toBe(2)
+    expect(staged.attachments).toBe(path.join(staging(), 'attachments'))
+    // nothing live changed by staging
+    expect(filesUnder(attachments)).toEqual(['logo/a-logo.png', 'quotes/2/new.pdf'])
+    swap(staged)
+
     db = openDatabase(dbFile)
-    const staged2 = await stageBackup(safety.path, path.join(dir, 'restore-pending.db'), 999)
-    db.close()
-    replaceDatabaseFile(staged2, dbFile)
+    expect(listCustomers(db).map((c) => c.company_name)).toEqual(['In the zip'])
+    expect(filesUnder(attachments)).toEqual(['logo/a-logo.png', 'quotes/1/mockup.pdf'])
+    expect(fs.readFileSync(path.join(attachments, 'logo/a-logo.png'), 'utf8')).toBe('old logo')
+    // staging and the old folder are cleaned up
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(RESTORE_STAGING) || f.startsWith(ATTACHMENTS_ASIDE))).toEqual([])
+  })
+
+  it('a backup without attachments empties the attachments folder', async () => {
+    const b = await full(db, userData)
+    put('quotes/9/x.pdf', 'later')
+    swap(await stageBackup(b.path, staging(), 999))
+    expect(fs.existsSync(attachments)).toBe(true)
+    expect(filesUnder(attachments)).toEqual([])
+  })
+
+  it('a .db backup restores the database only and leaves attachments alone', async () => {
+    addCustomer(db, 'Old')
+    const old = await legacyBackup(db, path.join(userData, 'backups'), 'inkwell-2026-11-01_120000.db')
+    addCustomer(db, 'Current')
+    put('logo/l.png', 'keep me')
+    const staged = await stageBackup(old, staging(), 999)
+    expect(staged.attachments).toBeNull()
+    swap(staged)
+    db = openDatabase(dbFile)
+    expect(listCustomers(db).map((c) => c.company_name)).toEqual(['Old'])
+    expect(filesUnder(attachments)).toEqual(['logo/l.png'])
+  })
+
+  it('undoes a restore with the "before restore" backup, files included', async () => {
+    addCustomer(db, 'Old')
+    const old = await full(db, userData, { now: new Date(2026, 10, 1, 12, 0) })
+    addCustomer(db, 'Current')
+    put('quotes/5/current.pdf', 'current file')
+    const staged = await stageBackup(old.path, staging(), 999)
+    const safety = await full(db, userData, { label: 'before restore' })
+    swap(staged)
+    db = openDatabase(dbFile)
+    expect(filesUnder(attachments)).toEqual([])
+    // oops, wrong one: restore the safety copy
+    swap(await stageBackup(safety.path, staging(), 999))
     db = openDatabase(dbFile)
     expect(listCustomers(db).map((c) => c.company_name).sort()).toEqual(['Current', 'Old'])
-    db.close()
+    expect(filesUnder(attachments)).toEqual(['quotes/5/current.pdf'])
   })
 
+  it('rolls back the attachments and reopens the database when the database swap fails', async () => {
+    addCustomer(db, 'Current')
+    put('logo/l.png', 'current')
+    const b = await full(db, userData)
+    const staged = await stageBackup(b.path, staging(), 999)
+    // make replaceDatabaseFile fail: its temp path is a folder
+    fs.mkdirSync(dbFile + '.restoring')
+    let reopened = 0
+    expect(() =>
+      swapInRestore({
+        staged,
+        dbFile,
+        attachmentsDir: attachments,
+        closeDb: () => db.close(),
+        reopenDb: () => {
+          reopened++
+          db = openDatabase(dbFile)
+        }
+      })
+    ).toThrow()
+    expect(reopened).toBe(1)
+    expect(listCustomers(db).map((c) => c.company_name)).toEqual(['Current'])
+    expect(fs.readFileSync(path.join(attachments, 'logo/l.png'), 'utf8')).toBe('current')
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE))).toEqual([])
+    // the staged files are still there for the caller to remove
+    expect(filesUnder(staged.attachments!)).toEqual(['logo/l.png'])
+  })
+
+  it('rolls back the rename when moving the staged attachments in fails', async () => {
+    put('logo/l.png', 'current')
+    const b = await full(db, userData)
+    const staged = await stageBackup(b.path, staging(), 999)
+    fs.rmSync(staged.attachments!, { recursive: true }) // the move-in fails
+    expect(() => swap(staged)).toThrow()
+    expect(filesUnder(attachments)).toEqual(['logo/l.png'])
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE))).toEqual([])
+    expect(db.open).toBe(true)
+  })
+
+  it('leaves the current data and files alone when staging fails', async () => {
+    put('logo/l.png', 'current')
+    const bad = path.join(dir, 'incomplete.zip')
+    await makeZip(bad, { 'manifest.json': manifest({ attachment_count: 3 }), 'inkwell.db': await dbBytes(), 'attachments/logo/x.png': 'one of three' })
+    await expect(stageBackup(bad, staging(), 999)).rejects.toThrow(/incomplete/)
+    expect(fs.existsSync(staging())).toBe(false)
+    expect(filesUnder(attachments)).toEqual(['logo/l.png'])
+  })
+
+  /**
+   * Simulate the app dying mid-swap: once `when` sees a rename, every later file operation fails
+   * (nothing after the crash happens). Returns a function that restores fs.
+   */
+  const crashAfter = (when: (src: string, dest: string) => boolean) => {
+    let dead = false
+    const realRename = fs.renameSync.bind(fs)
+    const spies = [
+      vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => {
+        if (dead) throw Object.assign(new Error('crashed'), { code: 'EIO' })
+        realRename(a, b)
+        if (when(String(a), String(b))) dead = true
+      }),
+      ...(['rmSync', 'copyFileSync', 'writeFileSync', 'mkdirSync'] as const).map((m) => {
+        const real = (fs[m] as (...a: unknown[]) => unknown).bind(fs)
+        return vi.spyOn(fs, m).mockImplementation(((...a: unknown[]) => {
+          if (dead) throw Object.assign(new Error('crashed'), { code: 'EIO' })
+          return real(...a)
+        }) as never)
+      })
+    ]
+    return () => spies.forEach((s) => s.mockRestore())
+  }
+  const closeQuietly = () => {
+    try {
+      db.close()
+    } catch {
+      // already closed
+    }
+  }
+
+  it('after a crash just after the attachments were moved aside, the next start puts them back', async () => {
+    addCustomer(db, 'Current')
+    put('logo/l.png', 'current logo')
+    put('quotes/3/art.pdf', 'current art')
+    const b = await full(db, userData)
+    addCustomer(db, 'Added later')
+    put('quotes/4/later.pdf', 'later file')
+    const staged = await stageBackup(b.path, staging(), 999)
+    const undo = crashAfter((_src, dest) => path.basename(dest).startsWith(ATTACHMENTS_ASIDE))
+    try {
+      expect(() => swap(staged)).toThrow()
+    } finally {
+      undo()
+    }
+    closeQuietly()
+    // next start
+    cleanupRestoreLeftovers(userData)
+    expect(filesUnder(attachments)).toEqual(['logo/l.png', 'quotes/3/art.pdf', 'quotes/4/later.pdf'])
+    db = openDatabase(dbFile)
+    expect(listCustomers(db).map((c) => c.company_name).sort()).toEqual(['Added later', 'Current'])
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE) || f.startsWith(RESTORE_STAGING) || f.includes('journal'))).toEqual([])
+  })
+
+  it('after a crash just after the database was replaced, the next start finishes the restore', async () => {
+    addCustomer(db, 'In the backup')
+    put('logo/l.png', 'backup logo')
+    const b = await full(db, userData)
+    addCustomer(db, 'Added later')
+    put('quotes/4/later.pdf', 'later file')
+    const staged = await stageBackup(b.path, staging(), 999)
+    const undo = crashAfter((_src, dest) => dest === dbFile)
+    try {
+      swap(staged)
+    } catch {
+      // whether the crash surfaces here doesn't matter: the process is gone
+    } finally {
+      undo()
+    }
+    closeQuietly()
+    cleanupRestoreLeftovers(userData)
+    expect(filesUnder(attachments)).toEqual(['logo/l.png'])
+    db = openDatabase(dbFile)
+    expect(listCustomers(db).map((c) => c.company_name)).toEqual(['In the backup'])
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE) || f.startsWith(RESTORE_STAGING) || f.includes('journal'))).toEqual([])
+  })
+
+  it('when undoing a failed swap fails too (a locked folder), the next start still puts the files back', async () => {
+    addCustomer(db, 'Current')
+    put('logo/l.png', 'current logo')
+    put('quotes/3/art.pdf', 'current art')
+    const b = await full(db, userData)
+    fs.rmSync(path.join(attachments, 'quotes/3/art.pdf'))
+    put('quotes/5/new.pdf', 'only here')
+    const staged = await stageBackup(b.path, staging(), 999)
+    const realRename = fs.renameSync.bind(fs)
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((a, b2) => {
+      // the database can't be replaced, and the restored folder can't be moved back out
+      if (String(b2) === dbFile) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      if (String(a) === attachments && String(b2) === staged.attachments) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      realRename(a, b2)
+    })
+    try {
+      expect(() => swap(staged)).toThrow(/EBUSY/)
+    } finally {
+      spy.mockRestore()
+    }
+    // the handler removes the staging folder after a failed restore, then the app quits
+    fs.rmSync(staged.dir, { recursive: true, force: true })
+    closeQuietly()
+    cleanupRestoreLeftovers(userData)
+    expect(filesUnder(attachments)).toEqual(['logo/l.png', 'quotes/5/new.pdf'])
+    expect(fs.readFileSync(path.join(attachments, 'quotes/5/new.pdf'), 'utf8')).toBe('only here')
+    db = openDatabase(dbFile)
+    expect(listCustomers(db).map((c) => c.company_name)).toEqual(['Current'])
+    expect(fs.readdirSync(userData).filter((f) => f.startsWith(ATTACHMENTS_ASIDE) || f.includes('journal'))).toEqual([])
+  })
+
+  it('retries a rename Windows briefly refuses (antivirus, indexer) instead of failing the restore', async () => {
+    addCustomer(db, 'In the backup')
+    put('logo/l.png', 'backup logo')
+    const b = await full(db, userData)
+    put('quotes/4/later.pdf', 'later file')
+    const staged = await stageBackup(b.path, staging(), 999)
+    const realRename = fs.renameSync.bind(fs)
+    let refused = 0
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((a, b2) => {
+      if (String(a) === attachments && refused < 2) {
+        refused++
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+      }
+      realRename(a, b2)
+    })
+    try {
+      swap(staged)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(refused).toBe(2)
+    expect(filesUnder(attachments)).toEqual(['logo/l.png'])
+  })
+
+  it('cleans up what an interrupted restore left behind', () => {
+    fs.mkdirSync(path.join(userData, RESTORE_STAGING, 'attachments'), { recursive: true })
+    fs.mkdirSync(path.join(userData, `${ATTACHMENTS_ASIDE}abcd1234`, 'logo'), { recursive: true })
+    put('logo/l.png', 'keep')
+    cleanupRestoreLeftovers(userData)
+    expect(fs.readdirSync(userData).sort()).toEqual(['attachments', 'inkwell.db', 'inkwell.db-shm', 'inkwell.db-wal'])
+  })
+})
+
+describe('restore validation of a .zip', () => {
+  const staging = () => path.join(dir, 'staging')
+
   it('rejects zips that are not Inkwell backups, are too new, or hold a bad database', async () => {
-    const staging = path.join(dir, 'restore-pending.db')
     const z = (n: string) => path.join(dir, n)
     fs.writeFileSync(z('junk.zip'), 'not a zip at all')
-    await expect(stageBackup(z('junk.zip'), staging, 999)).rejects.toThrow(/not an Inkwell backup/)
+    await expect(stageBackup(z('junk.zip'), staging(), 999)).rejects.toThrow(/not an Inkwell backup/)
     await makeZip(z('other.zip'), { 'readme.txt': 'hi' })
-    await expect(stageBackup(z('other.zip'), staging, 999)).rejects.toThrow(/not an Inkwell backup/)
+    await expect(stageBackup(z('other.zip'), staging(), 999)).rejects.toThrow(/not an Inkwell backup/)
     await makeZip(z('nodb.zip'), { 'manifest.json': manifest() })
-    await expect(stageBackup(z('nodb.zip'), staging, 999)).rejects.toThrow(/not an Inkwell backup/)
+    await expect(stageBackup(z('nodb.zip'), staging(), 999)).rejects.toThrow(/not an Inkwell backup/)
     await makeZip(z('future.zip'), { 'manifest.json': manifest({ format_version: 2 }), 'inkwell.db': 'x' })
-    await expect(stageBackup(z('future.zip'), staging, 999)).rejects.toThrow(/newer version/)
+    await expect(stageBackup(z('future.zip'), staging(), 999)).rejects.toThrow(/newer version/)
     await makeZip(z('baddb.zip'), { 'manifest.json': manifest(), 'inkwell.db': 'definitely not sqlite, just some text that is long enough' })
-    await expect(stageBackup(z('baddb.zip'), staging, 999)).rejects.toThrow(/not an Inkwell database/)
+    await expect(stageBackup(z('baddb.zip'), staging(), 999)).rejects.toThrow(/not an Inkwell database/)
     const newer = path.join(dir, 'newer.db')
     const ndb = openDatabase(newer)
     ndb.prepare("INSERT INTO schema_migrations VALUES (999, 'future', 'x')").run()
-    ndb.exec("PRAGMA journal_mode = DELETE")
+    ndb.exec('PRAGMA journal_mode = DELETE')
     ndb.close()
     await makeZip(z('newschema.zip'), { 'manifest.json': manifest(), 'inkwell.db': fs.readFileSync(newer) })
-    await expect(stageBackup(z('newschema.zip'), staging, 5)).rejects.toThrow(/newer version/)
-    expect(fs.readdirSync(dir).filter((f) => f.startsWith('restore-pending'))).toEqual([])
+    await expect(stageBackup(z('newschema.zip'), staging(), 5)).rejects.toThrow(/newer version/)
+    expect(fs.existsSync(staging())).toBe(false)
   })
 
-  it('refuses a zip with a path-escaping (zip-slip) name and writes nothing', async () => {
-    const db = openDatabase(path.join(dir, 'inkwell.db'))
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
-    const snap = path.join(dir, 'snap.db')
-    await db.backup(snap)
-    db.close()
-    const s = new Database(snap)
-    s.pragma('journal_mode = DELETE')
-    s.close()
-    const evil = path.join(dir, 'evil.zip')
-    // yazl refuses ".." names, so patch them in afterwards (same length)
-    await makeZip(evil, { 'manifest.json': manifest(), 'inkwell.db': fs.readFileSync(snap), 'aa/evil.txt': 'pwned' })
-    const buf = fs.readFileSync(evil)
-    fs.writeFileSync(evil, Buffer.from(buf.toString('latin1').split('aa/evil.txt').join('../evil.txt'), 'latin1'))
-    const staging = path.join(dir, 'restore', 'restore-pending.db')
-    fs.mkdirSync(path.dirname(staging))
-    // yauzl refuses the whole zip over a ".." name; either way nothing lands outside staging
-    await expect(stageBackup(evil, staging, 999)).rejects.toThrow(/not an Inkwell backup/)
-    expect(fs.existsSync(path.join(dir, 'evil.txt'))).toBe(false)
-    expect(fs.readdirSync(path.dirname(staging))).toEqual([])
+  it('ignores entries outside attachments/ and accepts a zip with only data', async () => {
+    const z = path.join(dir, 'extra.zip')
+    await makeZip(z, { 'manifest.json': manifest({ attachment_count: 1 }), 'inkwell.db': await dbBytes(), 'attachments/a.txt': 'a', 'backups/x.zip': 'nope', 'other.txt': 'nope' })
+    const staged = await stageBackup(z, staging(), 999)
+    expect(filesUnder(staging())).toEqual(['attachments/a.txt', 'inkwell.db'])
+    expect(staged.attachment_count).toBe(1)
+  })
+
+  it('refuses zip-slip names (.., absolute, backslash) and writes nothing outside staging', async () => {
+    const bytes = await dbBytes()
+    for (const [from, to] of [
+      ['attachments/aa/evil.txt', 'attachments/../../evil.txt'.slice(0, 'attachments/aa/evil.txt'.length)],
+      ['xx/evil.txt', '../evil.txt'],
+      ['xevil.txt', '/evil.txt'],
+      ['attachments/xx/xx/evil.txt', 'attachments\\..\\..\\evil.txt'.slice(0, 26)]
+    ] as const) {
+      const evil = path.join(dir, 'evil.zip')
+      await makeZip(evil, { 'manifest.json': manifest(), 'inkwell.db': bytes, [from]: 'pwned' })
+      patchName(evil, from, to.padEnd(from.length, 'x'))
+      await expect(stageBackup(evil, staging(), 999)).rejects.toThrow(/not an Inkwell backup|points outside/)
+      expect(fs.existsSync(staging())).toBe(false)
+      expect(fs.readdirSync(dir).filter((f) => f.includes('evil') && f !== 'evil.zip')).toEqual([])
+      expect(fs.existsSync(path.join(path.dirname(dir), 'evil.txt'))).toBe(false)
+    }
+  })
+
+  it('refuses names Windows would read as a drive or a stream', async () => {
+    const evil = path.join(dir, 'colon.zip')
+    await makeZip(evil, { 'manifest.json': manifest(), 'inkwell.db': await dbBytes(), 'attachments/a.txt:hidden': 'x' })
+    await expect(stageBackup(evil, staging(), 999)).rejects.toThrow(/points outside/)
+    expect(fs.existsSync(staging())).toBe(false)
+  })
+
+  it('refuses a zip holding a symlink entry', async () => {
+    const evil = path.join(dir, 'link.zip')
+    await makeZip(evil, { 'manifest.json': manifest(), 'inkwell.db': await dbBytes(), 'attachments/link': { data: '/etc/passwd', mode: 0o120777 } })
+    await expect(stageBackup(evil, staging(), 999)).rejects.toThrow(/contains a link/)
+    expect(fs.existsSync(staging())).toBe(false)
   })
 })
 
