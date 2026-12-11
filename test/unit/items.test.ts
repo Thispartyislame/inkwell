@@ -249,8 +249,8 @@ describe('migrations 008 and 009 on a database that already has data', () => {
     const inv = convertQuote(db, q.id, TODAY)
     markInvoiceSent(db, inv.id, TODAY)
     const before = { quote: loadQuote(db, q.id), invoice: loadInvoice(db, inv.id), qd: getQuoteDetail(db, q.id, TODAY).breakdown, id: getInvoiceDetail(db, inv.id, TODAY).breakdown }
-    // Roll the schema back to v7: 008 only adds tables, 009 only changes one setting.
-    db.exec(`DROP TABLE quote_items; DROP TABLE invoice_items; DELETE FROM schema_migrations WHERE version >= 8;`)
+    // Roll the schema back to v7: 008 only adds tables, 009 only changes one setting, 010 adds products.
+    db.exec(`DROP TABLE quote_items; DROP TABLE invoice_items; DROP TABLE products; DELETE FROM schema_migrations WHERE version >= 8;`)
     db.prepare(`UPDATE settings SET setup_completed_at = NULL, accent_color = '#2563EB' WHERE id = 1`).run()
     migrate(db)
     expect(db.pragma('foreign_key_check')).toEqual([])

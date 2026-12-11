@@ -2,6 +2,19 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import yauzl from 'yauzl'
+
+const zipNames = (file: string) =>
+  new Promise<string[]>((resolve, reject) =>
+    yauzl.open(file, { lazyEntries: true }, (err, zip) => {
+      if (err) return reject(err)
+      const names: string[] = []
+      zip.on('entry', (e: yauzl.Entry) => (names.push(e.fileName), zip.readEntry()))
+      zip.on('end', () => resolve(names))
+      zip.on('error', reject)
+      zip.readEntry()
+    })
+  )
 
 let app: ElectronApplication
 let win: Page
@@ -142,8 +155,28 @@ test('settings validation and backup', async () => {
   await win.getByRole('tab', { name: 'Backups' }).click()
   await win.getByRole('button', { name: 'Back up now' }).click()
   await expect(win.getByText('Backup saved')).toBeVisible()
-  const backups = fs.readdirSync(path.join(dataDir, 'backups'))
+  // full backups: the automatic one at startup plus this one, one .zip each, no temp files
+  const backups = fs.readdirSync(path.join(dataDir, 'backups')).sort()
   expect(backups.length).toBeGreaterThanOrEqual(2)
+  for (const f of backups) expect(f).toMatch(/^Inkwell backup \d{4}-\d{2}-\d{2} \d{4}( \(\d+\))?\.zip$/)
+  const newest = backups.map((f) => path.join(dataDir, 'backups', f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+  const names = await zipNames(newest)
+  expect(names).toContain('manifest.json')
+  expect(names).toContain('inkwell.db')
+  expect(names.some((n) => n.startsWith('attachments/logo/'))).toBe(true)
+  const table = win.getByRole('table')
+  await expect(table.getByText('Data + files').first()).toBeVisible()
+  // full backups restore their data (decision 106); the dialog says attachments stay as they are
+  await expect(table.getByRole('button', { name: 'Restore data' })).toHaveCount(backups.length)
+  await table.getByRole('button', { name: 'Restore data' }).first().click()
+  const confirm = win.getByRole('dialog', { name: 'Restore from backup?' })
+  await expect(confirm.getByText(/Attachment files .* are kept as they are/)).toBeVisible()
+  await expect(confirm.getByText('before restore')).toBeVisible()
+  if (process.env.INKWELL_SHOTS) await win.screenshot({ path: path.join(process.env.INKWELL_SHOTS, 'backups-restore-dialog.png') })
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  const shots = process.env.INKWELL_SHOTS
+  if (shots) await win.screenshot({ path: path.join(shots, 'backups-tab.png') })
 
   await win.getByRole('tab', { name: 'About' }).click()
   await expect(win.getByText(dataDir, { exact: true })).toBeVisible()

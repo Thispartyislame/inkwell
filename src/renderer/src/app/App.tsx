@@ -84,6 +84,7 @@ export function App() {
           <Route path="customers/:id" element={<CustomerDetailPage />} />
           <Route path="customers/:id/edit" element={<CustomerEditor />} />
           <Route path="catalog" element={<CatalogList />} />
+          <Route path="catalog/products" element={<CatalogList />} />
           <Route path="catalog/new" element={<GarmentEditor />} />
           <Route path="catalog/:id" element={<GarmentEditor />} />
           <Route path="pricing" element={<PricingPage />} />

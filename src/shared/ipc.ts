@@ -25,6 +25,7 @@ import type {
   SettingsInput
 } from './schemas'
 import type { GarmentImportRow } from './csv-import'
+import type { Product, ProductFilter, ProductInput, ProductRemoveResult } from './products'
 import type { CustomerDocument } from './documents'
 export type { ReportRange } from './reports'
 import type { DashboardSummary, PaymentsByMethodRow, ReportRange, SalesByCustomerRow, SalesPeriodRow, SalesTaxRow, WinRateReport } from './reports'
@@ -47,6 +48,8 @@ export interface BackupInfo {
   path: string
   size_bytes: number
   created_at: string
+  /** full: .zip with database, attachments and logo; database: older .db backup (database only) */
+  kind: 'full' | 'database'
 }
 
 export interface CustomerFilter {
@@ -197,6 +200,16 @@ export interface Api {
     pickCsv(): { fileName: string; text: string } | null
     importRows(rows: GarmentImportRow[], mode: 'merge' | 'skip'): ImportResult
   }
+  products: {
+    list(filter: ProductFilter): Product[]
+    get(id: number): Product
+    save(input: ProductInput): Product
+    duplicate(id: number): Product
+    archive(id: number): Product
+    restore(id: number): Product
+    /** deletes a never-used product; one that is on a quote or invoice is archived instead */
+    remove(id: number): ProductRemoveResult
+  }
   pricing: {
     listMatrices(includeArchived: boolean): PricingMatrix[]
     getMatrix(id: number): PricingMatrix
@@ -325,6 +338,7 @@ export const API_METHODS: MethodMap = {
     removeCert: true
   },
   garments: { list: true, get: true, save: true, duplicate: true, archive: true, restore: true, pickCsv: true, importRows: true },
+  products: { list: true, get: true, save: true, duplicate: true, archive: true, restore: true, remove: true },
   pricing: {
     listMatrices: true,
     getMatrix: true,

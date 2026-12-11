@@ -1,6 +1,7 @@
 import { Copy, FileUp, Plus, Shirt } from 'lucide-react'
+import * as Tabs from '@radix-ui/react-tabs'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { bpToPercentString, formatMoney } from '@shared/money'
 import { garmentCosts, garmentGroupPrices, type GarmentGroupPrice } from '@shared/pricing/garment'
 import { SIZE_GROUP_LABELS } from '@shared/sizes'
@@ -9,6 +10,8 @@ import { useAsync } from '../../components/toast'
 import { Badge, Button, Checkbox, EmptyState, Input, Loading, PageHeader, Select, Table, Td, Th } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useGarments, useInvalidate, useRules } from '../../lib/queries'
+import { TabList } from '../pricing/PricingPage'
+import { ProductsTab } from '../products/ProductsTab'
 import { CsvImportDialog } from './CsvImport'
 
 /** Cost, sell price and margin columns for one garment (blank garment, before printing). */
@@ -44,7 +47,39 @@ function Swatches({ g }: { g: Garment }) {
   )
 }
 
+const TABS = [
+  { id: 'garments', label: 'Garments' },
+  { id: 'products', label: 'Products' }
+]
+
+/** Catalog: blank garments and saved products (non-garment items), one tab each. */
 export function CatalogList() {
+  const tab = useLocation().pathname.startsWith('/catalog/products') ? 'products' : 'garments'
+  const navigate = useNavigate()
+  return (
+    <>
+      <PageHeader
+        title="Catalog"
+        subtitle={
+          tab === 'garments'
+            ? 'Blank garments with your cost and the sell price from your pricing rules (before printing; internal only). Quotes copy the garment, so later changes never alter old quotes.'
+            : 'Products and services you sell by the piece: drinkware, promo items, hats, art and design. Quotes and invoices copy them, so later changes never alter old documents.'
+        }
+      />
+      <Tabs.Root value={tab} onValueChange={(t) => navigate(t === 'products' ? '/catalog/products' : '/catalog', { replace: true })}>
+        <TabList tabs={TABS} />
+        <Tabs.Content value="garments">
+          <GarmentsTab />
+        </Tabs.Content>
+        <Tabs.Content value="products">
+          <ProductsTab />
+        </Tabs.Content>
+      </Tabs.Root>
+    </>
+  )
+}
+
+function GarmentsTab() {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [archived, setArchived] = useState(false)
@@ -57,20 +92,6 @@ export function CatalogList() {
 
   return (
     <>
-      <PageHeader
-        title="Garment catalog"
-        subtitle="Blank garments with your cost and the sell price from your pricing rules (before printing; internal only). Quotes copy the garment, so later changes never alter old quotes."
-        actions={
-          <>
-            <Button icon={<FileUp className="size-4" />} onClick={() => setImporting(true)}>
-              Import CSV
-            </Button>
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate('/catalog/new')}>
-              New garment
-            </Button>
-          </>
-        }
-      />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input className="max-w-xs" placeholder="Search brand, style, name, color…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search garments" />
         <Select className="w-44" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
@@ -82,6 +103,13 @@ export function CatalogList() {
           ))}
         </Select>
         <Checkbox checked={archived} onChange={setArchived} label="Show archived" />
+        <div className="flex-1" />
+        <Button icon={<FileUp className="size-4" />} onClick={() => setImporting(true)}>
+          Import CSV
+        </Button>
+        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate('/catalog/new')}>
+          New garment
+        </Button>
       </div>
       {isLoading ? (
         <Loading />

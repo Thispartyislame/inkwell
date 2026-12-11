@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type Database from 'better-sqlite3'
 import type { MainEvent } from '@shared/ipc'
-import { backupIsDue, backupDatabase, replaceDatabaseFile } from './backup/backup'
+import { backupIsDue, createFullBackup, replaceDatabaseFile } from './backup/backup'
 import { openDatabase } from './db/connection'
 import { expireQuotes } from './db/repos/quotes'
 import { getSettings, setLastBackupAt } from './db/repos/settings'
@@ -35,7 +35,7 @@ if (!app.requestSingleInstanceLock()) {
   const runScheduledBackup = async () => {
     try {
       if (!backupIsDue(getSettings(db).last_backup_at)) return
-      const b = await backupDatabase(db, backupsDir)
+      const b = await createFullBackup({ db, userData, dir: backupsDir, appVersion: app.getVersion() })
       setLastBackupAt(db, new Date().toISOString())
       send({ type: 'backup-done', backup: b })
     } catch (err) {

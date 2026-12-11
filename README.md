@@ -28,6 +28,16 @@ name, description, decoration (e.g. "1-color print, 1 side"), quantity and price
 cost if you want to see the margin (it never prints). Items count in the subtotal, discount,
 tax (untick *Taxable* for non-taxable work) and deposit; a quote or invoice can be items only.
 
+**Saved products.** Things you sell often go in **Catalog → Products**: click **New product**,
+give it a name, category, description, default decoration, supplier, SKU and (optionally) your
+cost. Price it with **One unit price** or **Quantity price breaks** (e.g. 1+ $4.75, 12+ $4.00,
+48+ $3.75; each price applies from its quantity up to the next break). With a cost entered,
+**Fill prices from cost** sets prices from a target margin (optionally a few points lower per
+break), rounded the way your pricing settings round. The list shows cost, price ("from $3.75"
+when there are breaks) and margin. **Archive** hides a product you no longer sell; **Delete**
+removes one you never used (one that is on a quote or invoice is archived instead). Picking
+saved products in the quote builder and invoice editor is the next step and not built yet.
+
 **Hats** are garment lines: pick a hat garment (or set *Garment type* to Hat) and sizes start at
 **OSFA**. Fitted (7 1/4) and stretch-fit (S/M, L/XL) sizes work too, the hat locations (front,
 sides, back) are listed first, and new imprints default to embroidery. Any garment size can
@@ -179,20 +189,25 @@ Inside it:
 
 - `inkwell.db`: the database (SQLite)
 - `attachments/`: your logo, tax certificates, and later mockups and artwork
-- `backups/`: automatic and manual backups
+- `backups/`: automatic and manual full backups (`.zip`)
 - `pdfs/`: a copy of every PDF you generate
 
 ## Backups and restore
 
-- Inkwell backs up the database automatically once a day (on launch, and every 24 hours while
-  running) and keeps the newest 30 in `backups/`.
+- Inkwell makes a **full backup** automatically once a day (on launch, and every 24 hours while
+  running): one file like `Inkwell backup 2026-12-11 0930.zip` in `backups/`, holding your data
+  plus all attachments (mockups, artwork, certificates) and your logo. The newest 14 are kept.
 - **Settings → Backups → Back up now** makes one immediately.
-- **Restore** (from the list, or **Restore from file…** for a backup you copied elsewhere)
-  checks the file, saves a `before-restore` backup of your current data, swaps the database and
-  restarts the app. Nothing is lost if you restore the wrong one: restore the `before-restore` copy.
-- Backups contain the database only. To keep attachments too, copy the whole data folder.
-- For off-computer safety, copy the `backups/` folder to a USB drive or a synced cloud folder
-  now and then.
+- Older database-only backups (`inkwell-….db`, from earlier versions) stay in the list and can
+  still be restored until 14 newer full backups exist.
+- **Restore data** (from the list, or **Restore from file…** for a backup you copied elsewhere)
+  checks the file, saves a `before restore` full backup of your current data, swaps the database
+  and restarts the app. Nothing is lost if you restore the wrong one: restore the
+  `before restore` backup. For now a `.zip` restores your data but leaves attachment files on
+  the computer as they are; if some are missing (e.g. on a new computer), open the `.zip` with
+  any unzip tool and copy its `attachments` folder into the data folder.
+- For off-computer safety, copy the newest `.zip` to a USB drive or a synced cloud folder now
+  and then.
 
 ## Project layout
 

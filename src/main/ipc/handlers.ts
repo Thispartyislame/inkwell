@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ApiImpl } from '@shared/ipc'
-import { backupDatabase, listBackups, stageRestore } from '../backup/backup'
+import { createFullBackup, listBackups, stageBackup } from '../backup/backup'
 import { UserError } from '../db/errors'
 import { MIGRATIONS, schemaVersion } from '../db/migrate'
 import { addAttachment, deleteAttachmentRow, findAttachment, getAttachment } from '../db/repos/attachments'
@@ -18,6 +18,7 @@ import {
   setCustomerArchived,
   setCustomerCert
 } from '../db/repos/customers'
+import { duplicateProduct, getProduct, listProducts, removeProduct, saveProduct, setProductArchived } from '../db/repos/products'
 import { duplicateGarment, getGarment, importGarments, listGarments, saveGarment, setGarmentArchived } from '../db/repos/garments'
 import * as pricing from '../db/repos/pricing'
 import { globalSearch } from '../db/repos/search'
@@ -48,18 +49,19 @@ export function createHandlers(ctx: MainContext): ApiImpl {
   const db = () => ctx.db
 
   const doBackup = async (label = '') => {
-    const b = await backupDatabase(db(), ctx.backupsDir, label)
+    const b = await createFullBackup({ db: db(), userData: ctx.userData, dir: ctx.backupsDir, appVersion: app.getVersion(), label })
     setLastBackupAt(db(), new Date().toISOString())
     return b
   }
 
   const restoreFrom = async (file: string) => {
     // Stage a validated copy first: the safety backup below prunes old backups, which can
-    // include the very file being restored (the oldest of 30).
-    const staged = stageRestore(file, path.join(ctx.userData, 'restore-pending.db'), MIGRATIONS[MIGRATIONS.length - 1].version)
+    // include the very file being restored (the oldest one). From a full backup (.zip) only
+    // the database is restored for now; attachment files stay as they are (decision 106).
+    const staged = await stageBackup(file, path.join(ctx.userData, 'restore-pending.db'), MIGRATIONS[MIGRATIONS.length - 1].version)
     try {
       // Safety net: keep the current data before replacing it.
-      await doBackup('before-restore')
+      await doBackup('before restore')
       ctx.restartWithDatabase(staged)
     } catch (err) {
       fs.rmSync(staged, { force: true })
@@ -170,6 +172,16 @@ export function createHandlers(ctx: MainContext): ApiImpl {
       importRows: (rows, mode) => importGarments(db(), rows, mode)
     },
 
+    products: {
+      list: (f) => listProducts(db(), f ?? {}),
+      get: (id) => getProduct(db(), id),
+      save: (input) => saveProduct(db(), input),
+      duplicate: (id) => duplicateProduct(db(), id),
+      archive: (id) => setProductArchived(db(), id, true),
+      restore: (id) => setProductArchived(db(), id, false),
+      remove: (id) => removeProduct(db(), id)
+    },
+
     pricing: {
       listMatrices: (all) => pricing.listMatrices(db(), all),
       getMatrix: (id) => pricing.getMatrix(db(), id),
@@ -193,7 +205,7 @@ export function createHandlers(ctx: MainContext): ApiImpl {
       list: () => listBackups(ctx.backupsDir),
       now: () => doBackup(),
       pickAndRestore: async () => {
-        const file = await pickFile(ctx, 'Restore from backup', [{ name: 'Inkwell backup', extensions: ['db', 'sqlite'] }])
+        const file = await pickFile(ctx, 'Restore from backup', [{ name: 'Inkwell backup', extensions: ['zip', 'db', 'sqlite'] }])
         return file ? restoreFrom(file) : null
       },
       restore: (file) => {

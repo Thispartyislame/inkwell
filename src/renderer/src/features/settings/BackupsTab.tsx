@@ -6,6 +6,8 @@ import { Button, Card, ConfirmDialog, EmptyState, Loading, Table, Td, Th } from 
 import { api } from '../../lib/api'
 import { useBackups, useInvalidate, useSettings } from '../../lib/queries'
 
+const KEEP_FULL = 14
+
 const size = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`)
 
 export function BackupsTab() {
@@ -31,10 +33,10 @@ export function BackupsTab() {
         <div className="flex items-start justify-between gap-6">
           <div className="text-sm">
             <p>
-              Inkwell backs up your data automatically once a day and keeps the newest 30 backups. Last backup:{' '}
+              Inkwell makes a full backup once a day (your data plus attachments, mockups and logo, in one .zip file) and keeps the newest {KEEP_FULL} full backups. Last backup:{' '}
               <strong>{settings?.last_backup_at ? new Date(settings.last_backup_at).toLocaleString() : 'never'}</strong>.
             </p>
-            <p className="mt-1 text-slate-500">Backups stay on this computer. For safety, also copy the backups folder to a USB drive or cloud folder now and then.</p>
+            <p className="mt-1 text-slate-500">Backups stay on this computer. For safety, also copy the newest .zip to a USB drive or cloud folder now and then.</p>
           </div>
           <div className="flex shrink-0 gap-2">
             <Button icon={<FolderOpen className="size-4" />} onClick={() => run(() => api.backup.reveal())}>
@@ -58,6 +60,7 @@ export function BackupsTab() {
           <thead>
             <tr>
               <Th>Backup</Th>
+              <Th>Contains</Th>
               <Th>Saved</Th>
               <Th className="text-right">Size</Th>
               <Th />
@@ -67,11 +70,12 @@ export function BackupsTab() {
             {data.map((b) => (
               <tr key={b.file}>
                 <Td className="font-mono text-xs">{b.file}</Td>
+                <Td>{b.kind === 'full' ? 'Data + files' : 'Data only (older backup)'}</Td>
                 <Td>{new Date(b.created_at).toLocaleString()}</Td>
                 <Td className="text-right tabular">{size(b.size_bytes)}</Td>
                 <Td className="text-right">
                   <Button size="sm" onClick={() => setRestoring(b)}>
-                    Restore
+                    {b.kind === 'full' ? 'Restore data' : 'Restore'}
                   </Button>
                 </Td>
               </tr>
@@ -89,7 +93,10 @@ export function BackupsTab() {
           await run(() => (restoring === 'pick' ? api.backup.pickAndRestore() : api.backup.restore((restoring as BackupInfo).path)))
         }}
       >
-        Everything will be replaced with the data in {restoring === 'pick' ? 'the backup you choose' : <strong>{(restoring as BackupInfo | null)?.file}</strong>}. Inkwell first saves a backup of your current data (named “before-restore”), so you can undo this. The app restarts when it’s done.
+        Your data (customers, quotes, invoices, settings…) will be replaced with the data in {restoring === 'pick' ? 'the backup you choose' : <strong>{(restoring as BackupInfo | null)?.file}</strong>}. Inkwell first saves a full backup of your current data (named “before restore”), so you can undo this by restoring that one. The app restarts when it’s done.
+        {(restoring === 'pick' || (restoring as BackupInfo | null)?.kind === 'full') && (
+          <span className="mt-2 block">Attachment files (mockups, artwork, logo) on this computer are kept as they are; restoring them from a .zip comes in an update. If any are missing, open the .zip and copy its attachments folder into the data folder.</span>
+        )}
       </ConfirmDialog>
     </div>
   )

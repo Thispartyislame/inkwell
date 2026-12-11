@@ -405,6 +405,21 @@ quote→invoice conversion freezes prices (repo-level test against an in-memory 
 - [x] Tests: `test/unit/documents.test.ts` (labels, meta, due rows, fee/item/receipt rows, footer label, margins, migration 009); E2E `documents.spec.ts` (13-item invoice spills to page 2 with header and footer on both pages, garment + item + fees + partial payment, receipt, quote, preview full-width bar, garment order; Letter page sizes)
 - [x] Review fixes: tall / long-X sizes keep their upsize group (decision 98); near-black accent readable in dark mode (decision 99); tests for migrations 008/009 on a populated v7 database and item money edge cases (discount over taxable + non-taxable items, exempt customer, rounding)
 
+### Phase 7: Saved products & full backups
+- [x] Full backups: one `.zip` per backup with a manifest, a consistent online DB snapshot and the attachments folder (logo included), streamed with yazl, written to a temp name then renamed, named "Inkwell backup YYYY-MM-DD HHMM.zip" (decision 100)
+- [x] Daily automatic full backups into `userData/backups`, keep the newest 14; older `.db` backups stay listed and restorable until 14 newer full backups exist; "Back up now" makes a full backup; the restore safety copy is a full backup
+- [x] Backups tab: "Contains" column (Data + files / Data only); "Restore data" on full backups (decision 106)
+- [x] Tests: zip contents and manifest, snapshot consistency, same-minute naming, no partial files on failure, listing, pruning (14 full, legacy cutoff and cap, only our files, stale temp files), legacy `.db` restore incl. the oldest one; E2E phase1 checks the zip names and contents and the Backups tab
+- [x] Saved products: `products` table and `product_id` on quote/invoice item lines (migration 010), repo + typed IPC (`products.list/get/save/duplicate/archive/restore/remove`; search, category and archived filters; delete only if never used, else archive) (decisions 102, 104)
+- [x] Price breaks (sorted, first at 1) and the cost + target margin helper rounded to the shop's rounding mode (decision 103)
+- [x] Catalog → Products tab: searchable table (name, category, supplier, cost, price / "from $x", margin), editor dialog with one price or a price-breaks grid, fill-from-margin, duplicate, archive/restore, delete; empty state (decision 105)
+- [x] Tests: `test/unit/products.test.ts` (break selection, validation, margin helper in cents with nickel/quarter rounding, repo CRUD/search/filters/duplicate, delete vs archive, migration 010 on a v9 database with items); E2E `products.spec.ts` (create with breaks from a margin, single price, search, category, duplicate, delete, archive/restore, keyboard open)
+- [x] Review fixes: a .zip restores its data (database) so the "before restore" copy can undo a restore, with manifest/version checks and zip-slip-safe extraction (decision 106); backups into one folder run one at a time and close the file on failure (decision 107); fill-from-margin never rounds below cost (decision 108); product dialog keeps Save/Cancel in view
+- [ ] Use saved products on quotes and invoices: "From saved products…" picker, snapshot + `product_id`, price breaks re-applied on qty change until a hand edit, "Save as product"
+- [ ] Global search finds products and item names on quotes and invoices
+- [ ] Second copy to a chosen folder (USB / synced cloud folder), status and warnings
+- [ ] Restore attachments from a `.zip` too (staged swap of DB + attachments folder); today a `.zip` restores the database only (decision 106)
+
 ## 7. Open questions / risks
 
 1. **PDF/.AI import (Ph. 5)**: plan is pdf.js (Apache-2.0), reading the operator list to

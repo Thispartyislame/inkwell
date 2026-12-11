@@ -1,5 +1,6 @@
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CustomerFilter, GarmentFilter } from '@shared/ipc'
+import type { ProductFilter } from '@shared/products'
 import { api } from './api'
 
 export const queryClient = new QueryClient({
@@ -13,6 +14,7 @@ export const useCustomer = (id: number) => useQuery({ queryKey: ['customer', id]
 export const useTags = () => useQuery({ queryKey: ['customer-tags'], queryFn: () => api.customers.tags() })
 export const useGarments = (f: GarmentFilter) => useQuery({ queryKey: ['garments', f], queryFn: () => api.garments.list(f) })
 export const useGarment = (id: number) => useQuery({ queryKey: ['garment', id], queryFn: () => api.garments.get(id), enabled: id > 0 })
+export const useProducts = (f: ProductFilter) => useQuery({ queryKey: ['products', f], queryFn: () => api.products.list(f) })
 export const useMatrices = (all = false) => useQuery({ queryKey: ['matrices', all], queryFn: () => api.pricing.listMatrices(all) })
 export const useMatrix = (id: number) => useQuery({ queryKey: ['matrix', id], queryFn: () => api.pricing.getMatrix(id), enabled: id > 0 })
 export const useRules = () => useQuery({ queryKey: ['rules'], queryFn: () => api.pricing.getRules() })

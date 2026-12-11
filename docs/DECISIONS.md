@@ -339,3 +339,62 @@ Choices not dictated by `docs/BUILD_PROMPT.md`. Newest at the bottom.
     invisible black focus outlines on a dark background. `appAccent()` uses slate-200 with dark
     text instead when the accent's luminance is below 0.03 and the app is dark. Documents always
     use the shop's own accent.
+100. **Backups are full .zip files** (Phase 7). One zip holds `manifest.json` (format, app and
+    schema version, created at, database bytes, attachment count/bytes), `inkwell.db` (an online
+    SQLite backup-API snapshot switched to a rollback journal so it is one self-contained file)
+    and `attachments/` (which includes the logo). Written with yazl (MIT), streaming each file
+    from disk, under a `.inkwell-tmp-*` name and renamed when complete; symlinks are skipped.
+    Name: `Inkwell backup YYYY-MM-DD HHMM[ label][ (n)].zip` (local time; ` (2)` for a second
+    one in the same minute; the restore safety copy is labelled `before restore`). Images and
+    other already-compressed files are stored, not deflated. The daily schedule is unchanged.
+    The newest 14 full backups are kept; older `.db` backups stay (capped at 30, no new ones are
+    made) until 14 full backups newer than them exist. Pruning only touches files matching
+    either naming pattern, plus our own temp files once a day old. yauzl (MIT) is a dev
+    dependency for the tests until zip restore needs it at runtime.
+101. **Zip restore is not built yet** (Phase 7 steps 3–5 not done). The list shows full
+    backups as "Data + files" without a Restore button, and the restore IPC rejects a `.zip`
+    with a user error; `.db` backups restore as before (staging per decision 68 still covers
+    the safety backup pruning the restored file).
+102. **Saved products** (Phase 7). A `products` table (migration 010) for non-garment things
+    sold by the piece: name, item category (the same list as item lines), description, default
+    decoration, supplier and SKU as free text (promo suppliers aren't the garment distributors),
+    optional unit cost, taxable default, notes, archived_at. Pricing is one JSON list of
+    quantity breaks `[{min_qty, unit_price_cents}]`, saved sorted, first break at 1, no repeated
+    quantities, at most 20; a single unit price is one break at 1 (the editor's "One unit
+    price" / "Quantity price breaks" switch). A quantity uses the last break at or below it.
+    Product names need not be unique (a duplicate is "Name (copy)").
+103. **Margin helper**: price = cost ÷ (1 − target margin), half up to the cent, then to the
+    nearest step of the shop's rounding mode (cent / 5¢ / 25¢, same rounding as quote prices,
+    so a price can land a hair under the target). Margins 0 to under 95% (as for garments).
+    With breaks, "lower per break" takes that many points off the margin for each next break
+    (never below 0%), so bigger quantities get lower prices in one click.
+104. **Delete only if never used, otherwise archive.** Migration 010 also adds a nullable
+    `product_id` (ON DELETE SET NULL) to `quote_items` and `invoice_items`, so a product is
+    "used" when any item line on any quote or invoice (any status, archived too) points at
+    it. `products.remove` deletes an unused product and archives a used one, returning which
+    it did. Lines keep their own copy of every field (decision 87), so neither ever changes a
+    document. The quote and invoice repos don't write `product_id` yet (Phase 7 step 3).
+105. **Products live in a tab of the Catalog screen** (`/catalog/products`), edited in a dialog
+    rather than a page: products are small and the list stays in view. The garment list
+    moved its Import CSV / New garment buttons from the page header into its tab's toolbar,
+    and the page title is now "Catalog".
+106. **Until full zip restore lands, a .zip restores its data** (review fix; replaces the
+    restore part of decision 101). Without it the "before restore" safety copy (now a .zip)
+    could not be restored, so the restore dialog's "you can undo this" was false, and nothing
+    made after the update was restorable in the app. `stageBackup` reads only the zip's
+    `manifest.json` (format `inkwell-backup`, format_version ≤ 1) and `inkwell.db` entries
+    with yauzl (now a runtime dependency, MIT), writes the database only to the staging file
+    (names in the zip never pick a destination; yauzl also rejects absolute and `..` names),
+    then validates it like a .db backup. Attachment files on the computer are left as they
+    are; the list button reads "Restore data" and the dialog says so. "Restore from file…"
+    accepts .zip too. Restoring attachments (staged swap of DB + files) is still Phase 7
+    step 4. Validation errors are now `UserError`s, so they show without "Something went wrong".
+107. **Backups into one folder run one at a time** (review fix). The startup backup and
+    "Back up now" in the same minute picked the same name and the second rename replaced the
+    first; overlapping hourly checks could also run two. On a failed backup the zip stream is
+    destroyed and the file closed before the temp file is removed (Windows can't delete an
+    open file), and a cleanup failure no longer hides the real error.
+108. **The margin helper never rounds below cost** (review fix, amends 103). Rounding to the
+    nearest nickel/quarter may land a little under the target margin, but if it would land
+    under the cost (e.g. 3¢ cost → $0.00, or 0% margin on $1.10 → $1.00) the price goes up to
+    the next step at or above the cost.
